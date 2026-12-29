@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,9 +25,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
@@ -37,20 +39,26 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.framelog.app.ui.theme.AuraCoral
-import com.framelog.app.ui.theme.AuraLime
-import com.framelog.app.ui.theme.BorderSubtle
-import com.framelog.app.ui.theme.CardElevated
+import com.framelog.app.ui.theme.InkDark
 import com.framelog.app.ui.theme.MonoFont
-import com.framelog.app.ui.theme.TextSecondary
-import com.framelog.app.ui.theme.VoidBlack
+
+private val GlowStopLime = Color(0xFFD6FF57)
+private val GlowStopGold = Color(0xFFF6D95C)
+private val GlowStopCoral = Color(0xFFFF884D)
+private val UnwatchedCircle = Color(0xFF22222B)
+private val UnwatchedText = Color(0xFFA2A2B4)
+
+private fun episodeGradientColor(colFraction: Float): Color {
+    val t = colFraction.coerceIn(0f, 1f)
+    return if (t < 0.5f) {
+        lerp(GlowStopLime, GlowStopGold, t * 2f)
+    } else {
+        lerp(GlowStopGold, GlowStopCoral, (t - 0.5f) * 2f)
+    }
+}
 
 /**
- * Circular episode matrix inspired by p6 & p7 with WeChat-style drag-to-select!
- *
- * - Tap any episode circle to toggle watched/unwatched.
- * - Long-press and slide (or slide directly when [directDragMode] is enabled)
- *   to batch-mark or batch-unmark every episode your finger sweeps across.
+ * Glowing Lime -> Gold -> Tangerine circular episode matrix matching Nano Banana Board 1 Screen 02!
  */
 @Composable
 fun EpisodeDragGrid(
@@ -68,7 +76,6 @@ fun EpisodeDragGrid(
     val cellBoundsInRoot = remember(episodeCount) { mutableStateMapOf<Int, Rect>() }
     var gridOriginInRoot by remember { mutableStateOf(Offset.Zero) }
 
-    // Active drag preview state
     var isDragging by remember { mutableStateOf(false) }
     var dragTargetWatched by remember { mutableStateOf(true) }
     var dragStartEp by remember { mutableStateOf<Int?>(null) }
@@ -98,8 +105,6 @@ fun EpisodeDragGrid(
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
         val anchor = dragStartEp
-        // Range-select from anchor to current episode (just like WeChat photo picker!)
-        // so sliding diagonally across rows selects every episode in between cleanly.
         dragHoveredSet = if (anchor != null) {
             val lo = minOf(anchor, hitEp)
             val hi = maxOf(anchor, hitEp)
@@ -175,18 +180,20 @@ fun EpisodeDragGrid(
         rows.forEach { rowEpisodes ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
             ) {
-                rowEpisodes.forEach { epNum ->
+                rowEpisodes.forEachIndexed { colIdx, epNum ->
                     val inDragSelection = isDragging && epNum in dragHoveredSet
                     val effectiveWatched = if (inDragSelection) {
                         dragTargetWatched
                     } else {
                         epNum in watchedEpisodes
                     }
+                    val colFrac = if (columns > 1) colIdx.toFloat() / (columns - 1).toFloat() else 0f
 
                     EpisodeCircleCell(
                         episodeNumber = epNum,
+                        colFraction = colFrac,
                         isWatched = effectiveWatched,
                         isActivelyDragged = inDragSelection,
                         modifier = Modifier
@@ -197,7 +204,6 @@ fun EpisodeDragGrid(
                             }
                     )
                 }
-                // Fill remaining columns to keep uniform circle sizing on the last row
                 repeat(columns - rowEpisodes.size) {
                     Spacer(modifier = Modifier.weight(1f))
                 }
@@ -209,40 +215,54 @@ fun EpisodeDragGrid(
 @Composable
 private fun EpisodeCircleCell(
     episodeNumber: Int,
+    colFraction: Float,
     isWatched: Boolean,
     isActivelyDragged: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val activeGlow = remember(colFraction) { episodeGradientColor(colFraction) }
     val bgColor by animateColorAsState(
-        targetValue = when {
-            isActivelyDragged && isWatched -> AuraCoral
-            isActivelyDragged && !isWatched -> CardElevated
-            isWatched -> AuraLime
-            else -> CardElevated
-        },
+        targetValue = if (isWatched) activeGlow else UnwatchedCircle,
         label = "epBg"
     )
     val textColor by animateColorAsState(
-        targetValue = if (isWatched) VoidBlack else TextSecondary,
+        targetValue = if (isWatched) InkDark else UnwatchedText,
         label = "epText"
     )
-    val borderColor = when {
-        isActivelyDragged -> AuraCoral
-        isWatched -> AuraLime
-        else -> BorderSubtle
-    }
 
     Box(
         modifier = modifier
+            .drawBehind {
+                if (isWatched) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                activeGlow.copy(alpha = if (isActivelyDragged) 0.55f else 0.34f),
+                                Color.Transparent
+                            ),
+                            center = center,
+                            radius = size.minDimension * 0.78f
+                        ),
+                        radius = size.minDimension * 0.78f,
+                        center = center
+                    )
+                }
+            }
             .clip(CircleShape)
             .background(bgColor)
-            .border(width = if (isActivelyDragged) 2.dp else 1.dp, color = borderColor, shape = CircleShape),
+            .then(
+                if (isActivelyDragged) {
+                    Modifier.border(2.dp, Color.White, CircleShape)
+                } else {
+                    Modifier
+                }
+            ),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = episodeNumber.toString(),
             fontFamily = MonoFont,
-            fontWeight = if (isWatched) FontWeight.Black else FontWeight.Medium,
+            fontWeight = if (isWatched) FontWeight.Black else FontWeight.SemiBold,
             fontSize = if (episodeNumber >= 100) 11.sp else 13.sp,
             color = textColor
         )

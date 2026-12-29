@@ -2,25 +2,32 @@ package com.framelog.app.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Deep dark obsidian canvas (p1, p4, p6, p7, p9)
-val VoidBlack = Color(0xFF0B0B0E)
-val SurfaceDark = Color(0xFF141419)
-val CardDark = Color(0xFF1C1C23)
-val CardElevated = Color(0xFF24242E)
-val BorderSubtle = Color(0xFF2D2D3A)
+// Pure OLED obsidian canvas (Nano Banana Boards 1 & 2)
+val VoidBlack = Color(0xFF08080A)
+val StarAssetBg = Color(0xFF09090B)
+val SurfaceDark = Color(0xFF121216)
+val CardDark = Color(0xFF15151A)
+val CardElevated = Color(0xFF1F1F27)
+val BorderSubtle = Color(0xFF282833)
 
 // Text hierarchy
-val TextPrimary = Color(0xFFF5F5F7)
-val TextSecondary = Color(0xFFA0A0B2)
-val TextMuted = Color(0xFF68687A)
+val TextPrimary = Color(0xFFF6F6F8)
+val TextSecondary = Color(0xFFA2A2B4)
+val TextMuted = Color(0xFF666678)
+val InkDark = Color(0xFF0B0B0E)
 
-// Signature aura & neon-pastel accents (p2, p5, p6, p7, p9)
-val AuraLime = Color(0xFFC8F560)
+// Signature p6 Pastel Bento & p2/p7 Neon Accents
+val BentoMint = Color(0xFFA6EEA2)
+val BentoLilac = Color(0xFFEFA9DF)
+val BentoCream = Color(0xFFEAEAF0)
+
+val AuraLime = Color(0xFFE2F868)
 val AuraMint = Color(0xFF9FF0B1)
-val AuraCoral = Color(0xFFFF8A5B)
-val AuraPink = Color(0xFFF49AC2)
+val AuraCoral = Color(0xFFFF8A4C)
+val CoralCapsule = Color(0xFFF58D8E)
+val AuraPink = Color(0xFFFF4DB8)
 val AuraCyan = Color(0xFF6CE5FF)
-val AuraViolet = Color(0xFFA98BFF)
+val AuraViolet = Color(0xFF6B66FF)
 val AuraGold = Color(0xFFFFD166)
 
 val AccentPalette = listOf(
@@ -29,7 +36,7 @@ val AccentPalette = listOf(
     AuraPink,
     AuraCyan,
     AuraViolet,
-    AuraMint
+    BentoMint
 )
 
 fun accentForIndex(index: Int): Color =

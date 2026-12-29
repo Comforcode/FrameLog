@@ -27,7 +27,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -61,6 +60,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -78,12 +79,12 @@ import com.framelog.app.data.local.MediaItemEntity
 import com.framelog.app.data.local.MediaType
 import com.framelog.app.data.local.SeasonEntity
 import com.framelog.app.data.local.WatchStatus
-import com.framelog.app.ui.components.AuraGlowHeaderBackdrop
-import com.framelog.app.ui.components.AuraMoodBadge
 import com.framelog.app.ui.components.EpisodeDragGrid
 import com.framelog.app.ui.components.FilmStripGallery
 import com.framelog.app.ui.components.MonoMetricPill
-import com.framelog.app.ui.components.PosterImage
+import com.framelog.app.ui.components.NanoStarBadgeImage
+import com.framelog.app.ui.components.NanoStarStyle
+import com.framelog.app.ui.components.P3RetroBevelButton
 import com.framelog.app.ui.theme.AuraCoral
 import com.framelog.app.ui.theme.AuraGold
 import com.framelog.app.ui.theme.AuraLime
@@ -91,18 +92,20 @@ import com.framelog.app.ui.theme.AuraPink
 import com.framelog.app.ui.theme.BorderSubtle
 import com.framelog.app.ui.theme.CardDark
 import com.framelog.app.ui.theme.CardElevated
+import com.framelog.app.ui.theme.InkDark
 import com.framelog.app.ui.theme.MonoFont
 import com.framelog.app.ui.theme.SurfaceDark
 import com.framelog.app.ui.theme.TextMuted
 import com.framelog.app.ui.theme.TextPrimary
 import com.framelog.app.ui.theme.TextSecondary
 import com.framelog.app.ui.theme.VoidBlack
-import com.framelog.app.ui.theme.accentForIndex
 import kotlinx.coroutines.launch
 import java.io.File
 
-private val PresetMoods = listOf("神作", "上头", "治愈", "下饭", "烧脑", "emo")
-
+/**
+ * Screen 02: Full-Bleed Aura Hero + Glowing Drag-Select Episode Matrix + 3D Nano Star Mood Cards
+ * (matches Nano Banana Board 1 Center Phone!).
+ */
 @Composable
 fun DetailScreen(
     detail: MediaDetailData?,
@@ -143,15 +146,14 @@ fun DetailScreen(
     }
     val currentSeason = seasons.firstOrNull { it.seasonNumber == selectedSeasonNumber }
 
-    // Direct drag mode lets the user sweep across episodes without even long-pressing
     var directDragMode by remember { mutableStateOf(false) }
 
-    // Dialog states
     var showAddSeasonDialog by remember { mutableStateOf(false) }
     var showEditSeasonDialog by remember { mutableStateOf(false) }
     var showReviewDialog by remember { mutableStateOf(false) }
     var showAddNoteDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showStatusMenu by remember { mutableStateOf(false) }
     var fullScreenImagePath by remember { mutableStateOf<String?>(null) }
 
     val watchedInCurrentSeason = remember(detail.watchedMap, selectedSeasonNumber) {
@@ -161,442 +163,433 @@ fun DetailScreen(
             .toSet()
     }
 
-    Box(
+    val heroModel: Any? = remember(item.posterPath) {
+        when {
+            item.posterPath.isBlank() -> null
+            item.posterPath.startsWith("http://") || item.posterPath.startsWith("https://") -> item.posterPath
+            else -> File(item.posterPath).takeIf { it.exists() } ?: item.posterPath
+        }
+    }
+
+    LazyColumn(
+        contentPadding = PaddingValues(bottom = 52.dp),
         modifier = modifier
             .fillMaxSize()
             .background(VoidBlack)
     ) {
-        AuraGlowHeaderBackdrop(
-            primaryColor = accentForIndex(item.accentColorIndex),
-            secondaryColor = AuraPink,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(260.dp)
-        )
+        // 1. Full-Bleed Cinema Hero with p2 Pink/Amber Aura Bleed (Board 1 Center Phone top!)
+        item {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(276.dp)
+                    .drawWithContent {
+                        drawContent()
+                        // Signature p2 pink-tangerine aura glow at bottom-right + smooth fade into VoidBlack
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    AuraCoral.copy(alpha = 0.55f),
+                                    AuraPink.copy(alpha = 0.38f),
+                                    Color.Transparent
+                                ),
+                                center = Offset(size.width * 0.85f, size.height * 0.9f),
+                                radius = size.width * 0.65f
+                            ),
+                            radius = size.width * 0.65f,
+                            center = Offset(size.width * 0.85f, size.height * 0.9f)
+                        )
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0.0f to VoidBlack.copy(alpha = 0.38f),
+                                0.45f to Color.Transparent,
+                                0.82f to VoidBlack.copy(alpha = 0.72f),
+                                1.0f to VoidBlack
+                            )
+                        )
+                    }
+            ) {
+                if (heroModel != null) {
+                    AsyncImage(
+                        model = heroModel,
+                        contentDescription = item.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(Color(0xFF28203E), Color(0xFF4F2248), Color(0xFF1A1524))
+                                )
+                            )
+                    )
+                }
 
-        LazyColumn(
-            contentPadding = PaddingValues(bottom = 64.dp),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            // Top App Bar
-            item {
+                // Floating top bar
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "返回",
-                            tint = TextPrimary
-                        )
+                    FrostedCircleIconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(20.dp))
                     }
                     Spacer(Modifier.weight(1f))
-                    IconButton(onClick = { onEditMedia(item.id) }) {
-                        Icon(Icons.Rounded.Edit, contentDescription = "编辑", tint = TextPrimary)
+                    FrostedCircleIconButton(onClick = { onEditMedia(item.id) }) {
+                        Icon(Icons.Rounded.Edit, contentDescription = "编辑", tint = Color.White, modifier = Modifier.size(18.dp))
                     }
-                    IconButton(onClick = { showDeleteConfirm = true }) {
-                        Icon(Icons.Rounded.Delete, contentDescription = "删除", tint = AuraCoral)
+                    Spacer(Modifier.width(8.dp))
+                    FrostedCircleIconButton(onClick = { showDeleteConfirm = true }) {
+                        Icon(Icons.Rounded.Delete, contentDescription = "删除", tint = AuraCoral, modifier = Modifier.size(18.dp))
                     }
                 }
-            }
 
-            // Hero Info Card
-            item {
-                Row(
+                // Bottom-left title + status pill overlay
+                Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
-                    verticalAlignment = Alignment.Top
+                        .align(Alignment.BottomStart)
+                        .padding(horizontal = 20.dp, vertical = 14.dp)
                 ) {
-                    PosterImage(
-                        posterPath = item.posterPath,
-                        title = item.title,
-                        accentIndex = item.accentColorIndex,
-                        cornerRadius = 18.dp,
-                        modifier = Modifier
-                            .width(108.dp)
-                            .height(156.dp)
+                    Text(
+                        text = if (item.mediaType == MediaType.TV_SHOW && currentSeason != null) {
+                            "${item.title} S%02d".format(currentSeason.seasonNumber)
+                        } else {
+                            item.title
+                        },
+                        fontWeight = FontWeight.Black,
+                        fontSize = 25.sp,
+                        lineHeight = 30.sp,
+                        color = Color.White
                     )
-                    Spacer(Modifier.width(16.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = item.title,
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = TextPrimary
-                        )
-                        if (item.originalTitle.isNotBlank()) {
-                            Text(
-                                text = item.originalTitle,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = TextMuted
-                            )
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            MonoMetricPill(
-                                text = if (item.mediaType == MediaType.TV_SHOW) "剧集" else "电影",
-                                accent = AuraLime
-                            )
-                            item.releaseYear?.let {
-                                MonoMetricPill(text = it.toString(), accent = TextSecondary)
-                            }
-                            if (item.rating > 0f) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        Icons.Rounded.Star,
-                                        contentDescription = null,
-                                        tint = AuraGold,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Spacer(Modifier.width(2.dp))
-                                    Text(
-                                        text = "%.1f".format(item.rating),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = AuraGold
-                                    )
-                                }
-                            }
-                        }
 
-                        if (item.moodTag.isNotBlank()) {
-                            Spacer(Modifier.height(8.dp))
-                            AuraMoodBadge(mood = item.moodTag)
-                        }
+                    Spacer(Modifier.height(8.dp))
 
-                        if (item.tags.isNotBlank()) {
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                text = item.tags.split(",", "，").filter { it.isNotBlank() }.joinToString("  ") { "#${it.trim()}" },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = TextSecondary
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Quick Watch Status Strip
-            item {
-                Spacer(Modifier.height(16.dp))
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(WatchStatus.entries) { status ->
-                        val selected = item.watchStatus == status
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(if (selected) AuraLime else CardDark)
-                                .border(1.dp, if (selected) AuraLime else BorderSubtle, CircleShape)
-                                .clickable {
-                                    onUpdateMedia(item.copy(watchStatus = status))
-                                }
-                                .padding(horizontal = 14.dp, vertical = 7.dp)
+                                .background(Color.Black.copy(alpha = 0.52f))
+                                .border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape)
+                                .clickable { showStatusMenu = !showStatusMenu }
+                                .padding(horizontal = 12.dp, vertical = 4.dp)
                         ) {
                             Text(
-                                text = status.label,
+                                text = item.watchStatus.label,
                                 style = MaterialTheme.typography.labelLarge,
-                                color = if (selected) VoidBlack else TextSecondary
+                                color = Color.White
                             )
+                        }
+
+                        if (item.rating > 0f) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.52f))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Icon(Icons.Rounded.Star, contentDescription = null, tint = AuraGold, modifier = Modifier.size(13.dp))
+                                Spacer(Modifier.width(3.dp))
+                                Text(
+                                    text = "%.1f".format(item.rating),
+                                    fontFamily = MonoFont,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    color = AuraGold
+                                )
+                            }
+                        }
+
+                        item.releaseYear?.let { yr ->
+                            Text(
+                                text = yr.toString(),
+                                fontFamily = MonoFont,
+                                fontSize = 12.sp,
+                                color = Color.White.copy(alpha = 0.78f)
+                            )
+                        }
+                    }
+
+                    if (showStatusMenu) {
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            WatchStatus.entries.forEach { st ->
+                                val sel = item.watchStatus == st
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (sel) Color.White else CardDark)
+                                        .clickable {
+                                            onUpdateMedia(item.copy(watchStatus = st))
+                                            showStatusMenu = false
+                                        }
+                                        .padding(horizontal = 11.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = st.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (sel) InkDark else TextSecondary
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
+        }
 
-            // TV Show Multi-Season + Drag-to-Select Episode Matrix
-            if (item.mediaType == MediaType.TV_SHOW) {
-                item {
-                    Spacer(Modifier.height(20.dp))
-                    Column(
+        // 2. TV Show Season Capsule Track + Glowing Drag-to-Select Matrix (Board 1 Center Phone middle!)
+        if (item.mediaType == MediaType.TV_SHOW) {
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(CardDark)
+                        .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(28.dp))
+                        .padding(16.dp)
+                ) {
+                    // Pill track for S1 / S2 / S3 ... + "+季"
+                    LazyRow(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 18.dp)
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(CardDark)
-                            .border(1.dp, BorderSubtle, RoundedCornerShape(24.dp))
-                            .padding(16.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF1F1F27))
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Season Tabs Row
+                        items(seasons, key = { it.id }) { season ->
+                            val isSelected = season.seasonNumber == selectedSeasonNumber
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (isSelected) Color.White else Color.Transparent)
+                                    .clickable { selectedSeasonNumber = season.seasonNumber }
+                                    .padding(horizontal = 18.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = "S${season.seasonNumber}",
+                                    fontFamily = MonoFont,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 13.sp,
+                                    color = if (isSelected) InkDark else TextSecondary
+                                )
+                            }
+                        }
+                        item {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { showAddSeasonDialog = true }
+                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = "+季",
+                                    fontFamily = MonoFont,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    color = AuraCoral
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+
+                    // Episode Grid!
+                    if (currentSeason != null) {
+                        EpisodeDragGrid(
+                            episodeCount = currentSeason.episodeCount,
+                            watchedEpisodes = watchedInCurrentSeason,
+                            directDragMode = directDragMode,
+                            onBatchSetWatched = { eps, watched ->
+                                onBatchSetEpisodes(currentSeason.seasonNumber, eps, watched)
+                            }
+                        )
+
+                        Spacer(Modifier.height(14.dp))
+
+                        // Subtle utility bar at bottom of Episode Card
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "剧集进度",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = TextPrimary
+                                text = "${watchedInCurrentSeason.size}/${currentSeason.episodeCount} 集",
+                                fontFamily = MonoFont,
+                                fontSize = 11.sp,
+                                color = TextMuted
                             )
-                            Spacer(Modifier.width(8.dp))
-                            if (currentSeason != null) {
-                                MonoMetricPill(
-                                    text = "${watchedInCurrentSeason.size}/${currentSeason.episodeCount}",
-                                    accent = AuraLime
-                                )
-                            }
                             Spacer(Modifier.weight(1f))
-                            // Toggle Direct Swipe Multi-Select Mode
+
+                            // Direct swipe toggle
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .background(if (directDragMode) AuraCoral else CardElevated)
-                                    .border(
-                                        1.dp,
-                                        if (directDragMode) AuraCoral else BorderSubtle,
-                                        CircleShape
-                                    )
                                     .clickable { directDragMode = !directDragMode }
                                     .padding(horizontal = 10.dp, vertical = 5.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Swipe,
                                     contentDescription = null,
-                                    tint = if (directDragMode) VoidBlack else AuraCoral,
-                                    modifier = Modifier.size(14.dp)
+                                    tint = if (directDragMode) InkDark else AuraCoral,
+                                    modifier = Modifier.size(13.dp)
                                 )
                                 Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = if (directDragMode) "连选已开" else "滑动连选",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (directDragMode) VoidBlack else TextPrimary
+                                    text = if (directDragMode) "免长按连选" else "滑动连选",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (directDragMode) InkDark else TextPrimary
                                 )
                             }
-                        }
 
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = if (directDragMode) {
-                                "直接按住格子左右/上下滑过即可连续勾选或取消"
-                            } else {
-                                "轻点单集打卡 · 长按后滑动连选（或点右上角开启免长按滑动）"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextMuted
-                        )
-
-                        Spacer(Modifier.height(12.dp))
-
-                        // Season Selector Pills
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            items(seasons, key = { it.id }) { season ->
-                                val isSelected = season.seasonNumber == selectedSeasonNumber
-                                val sWatched = detail.watchedMap.keys.count { it.first == season.seasonNumber }
-                                val isSeasonDone = sWatched >= season.episodeCount && season.episodeCount > 0
-                                Box(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(
-                                            when {
-                                                isSelected -> AuraLime
-                                                isSeasonDone -> AuraLime.copy(alpha = 0.16f)
-                                                else -> CardElevated
-                                            }
-                                        )
-                                        .border(
-                                            1.dp,
-                                            if (isSelected) AuraLime else BorderSubtle,
-                                            CircleShape
-                                        )
-                                        .clickable { selectedSeasonNumber = season.seasonNumber }
-                                        .padding(horizontal = 13.dp, vertical = 6.dp)
-                                ) {
-                                    Text(
-                                        text = "S%02d (%d/%d)".format(season.seasonNumber, sWatched, season.episodeCount),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (isSelected) VoidBlack else TextPrimary
-                                    )
-                                }
-                            }
-                            item {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(CardElevated)
-                                        .border(1.dp, BorderSubtle, CircleShape)
-                                        .clickable { showAddSeasonDialog = true }
-                                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                                ) {
-                                    Text(
-                                        text = "+ 新季",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = AuraCoral
-                                    )
-                                }
-                            }
-                        }
-
-                        Spacer(Modifier.height(16.dp))
-
-                        // Episode Drag-to-Select Circular Grid!
-                        if (currentSeason != null) {
-                            EpisodeDragGrid(
-                                episodeCount = currentSeason.episodeCount,
-                                watchedEpisodes = watchedInCurrentSeason,
-                                directDragMode = directDragMode,
-                                onBatchSetWatched = { eps, watched ->
-                                    onBatchSetEpisodes(currentSeason.seasonNumber, eps, watched)
-                                }
-                            )
-
-                            Spacer(Modifier.height(14.dp))
-
-                            // Quick Season Actions
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                val allWatched = watchedInCurrentSeason.size >= currentSeason.episodeCount
-                                SmallActionChip(
-                                    label = if (allWatched) "清空本季" else "全选本季",
-                                    accent = if (allWatched) TextSecondary else AuraLime,
-                                    onClick = {
+                            val allWatched = watchedInCurrentSeason.size >= currentSeason.episodeCount
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(CardElevated)
+                                    .clickable {
                                         val all = (1..currentSeason.episodeCount).toSet()
                                         onBatchSetEpisodes(currentSeason.seasonNumber, all, !allWatched)
                                     }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    text = if (allWatched) "清空" else "全选",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = AuraLime
                                 )
-                                SmallActionChip(
-                                    label = "改集数 (${currentSeason.episodeCount}集)",
-                                    icon = Icons.Rounded.Tune,
-                                    accent = TextPrimary,
-                                    onClick = { showEditSeasonDialog = true }
-                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(CardElevated)
+                                    .clickable { showEditSeasonDialog = true }
+                                    .padding(horizontal = 9.dp, vertical = 5.dp)
+                            ) {
+                                Icon(Icons.Rounded.Tune, contentDescription = "改集数", tint = TextSecondary, modifier = Modifier.size(13.dp))
                             }
                         }
                     }
                 }
             }
+        }
 
-            // Overall Review Card (总评区)
-            item {
-                Spacer(Modifier.height(18.dp))
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(CardDark)
-                        .border(1.dp, BorderSubtle, RoundedCornerShape(22.dp))
-                        .clickable { showReviewDialog = true }
-                        .padding(16.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "总评与打分",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = TextPrimary
+        // 3. 3D Glowing Nano Banana Star Mood Cards Row (Board 1 Center Phone bottom!)
+        item {
+            Spacer(Modifier.height(14.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                NanoStarStyle.entries.forEach { star ->
+                    val selected = item.moodTag == star.moodLabel
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(CardDark)
+                            .border(
+                                width = if (selected) 2.dp else 1.dp,
+                                color = if (selected) star.accent else Color.White.copy(alpha = 0.07f),
+                                shape = RoundedCornerShape(22.dp)
+                            )
+                            .clickable {
+                                val nextMood = if (selected) "" else star.moodLabel
+                                onUpdateMedia(item.copy(moodTag = nextMood))
+                            }
+                            .padding(vertical = 10.dp, horizontal = 4.dp)
+                    ) {
+                        NanoStarBadgeImage(
+                            style = star,
+                            cornerRadius = 14.dp,
+                            modifier = Modifier.size(56.dp)
                         )
-                        Spacer(Modifier.weight(1f))
+                        Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "点击编辑",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = AuraLime
+                            text = star.moodLabel,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) star.accent else TextSecondary
                         )
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = item.overallReview.ifBlank { "写下你对这部作品的整体印象、评分或推荐理由..." },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (item.overallReview.isBlank()) TextMuted else TextPrimary
-                    )
                 }
             }
+        }
 
-            // Diary Notes Header
-            item {
-                Spacer(Modifier.height(22.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(
-                            text = "观影碎碎念",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = TextPrimary
-                        )
-                        Text(
-                            text = "${detail.notes.size} 条记录 · 支持贴剧照生成胶片条",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = TextSecondary
-                        )
-                    }
+        // 4. Overall Review Card
+        item {
+            Spacer(Modifier.height(14.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(CardDark)
+                    .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(22.dp))
+                    .clickable { showReviewDialog = true }
+                    .padding(16.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("总评与打分", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                     Spacer(Modifier.weight(1f))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(AuraLime)
-                            .clickable { showAddNoteDialog = true }
-                            .padding(horizontal = 14.dp, vertical = 8.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.Add,
-                            contentDescription = null,
-                            tint = VoidBlack,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "记一条",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = VoidBlack
-                        )
-                    }
+                    Text("编辑 ✎", style = MaterialTheme.typography.labelMedium, color = AuraLime)
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = item.overallReview.ifBlank { "点此写下你对整部作品的总评与打分..." },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (item.overallReview.isBlank()) TextMuted else TextPrimary
+                )
             }
+        }
 
-            if (detail.notes.isEmpty()) {
-                item {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(SurfaceDark)
-                            .border(1.dp, BorderSubtle, RoundedCornerShape(18.dp))
-                            .clickable { showAddNoteDialog = true }
-                            .padding(24.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "看到哪一集有想吐槽的？点这里随时记一条 + 贴剧照",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextMuted
-                        )
-                    }
-                }
-            } else {
-                items(detail.notes, key = { it.id }) { note ->
-                    DiaryNoteCard(
-                        note = note,
-                        imagePaths = storageHelper.parseImagePaths(note.imagePaths),
-                        onImageClick = { fullScreenImagePath = it },
-                        onDelete = { onDeleteNote(note.id) },
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)
-                    )
-                }
+        // 5. Diary Notes & p3 Retro Bevelled "写一条想法" Button
+        item {
+            Spacer(Modifier.height(18.dp))
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                P3RetroBevelButton(
+                    text = "写一条想法",
+                    onClick = { showAddNoteDialog = true }
+                )
             }
+        }
+
+        items(detail.notes, key = { it.id }) { note ->
+            DiaryNoteCard(
+                note = note,
+                imagePaths = storageHelper.parseImagePaths(note.imagePaths),
+                onImageClick = { fullScreenImagePath = it },
+                onDelete = { onDeleteNote(note.id) },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+            )
         }
     }
 
-    // Add Season Dialog
+    // Dialogs
     if (showAddSeasonDialog) {
-        var epCountText by remember {
-            mutableStateOf((currentSeason?.episodeCount ?: 24).toString())
-        }
+        var epCountText by remember { mutableStateOf((currentSeason?.episodeCount ?: 24).toString()) }
         AlertDialog(
             onDismissRequest = { showAddSeasonDialog = false },
             containerColor = CardDark,
@@ -604,7 +597,7 @@ fun DetailScreen(
             text = {
                 OutlinedTextField(
                     value = epCountText,
-                    onValueChange = { epCountText = it.filter { c -> c.isDigit() } },
+                    onValueChange = { epCountText = it.filter(Char::isDigit) },
                     label = { Text("本季集数") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true
@@ -617,7 +610,7 @@ fun DetailScreen(
                         onAddSeason(count)
                         showAddSeasonDialog = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = AuraLime, contentColor = VoidBlack)
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = InkDark)
                 ) { Text("添加") }
             },
             dismissButton = {
@@ -626,11 +619,8 @@ fun DetailScreen(
         )
     }
 
-    // Edit Season Episode Count / Delete Season Dialog
     if (showEditSeasonDialog && currentSeason != null) {
-        var epCountText by remember(currentSeason.id) {
-            mutableStateOf(currentSeason.episodeCount.toString())
-        }
+        var epCountText by remember(currentSeason.id) { mutableStateOf(currentSeason.episodeCount.toString()) }
         AlertDialog(
             onDismissRequest = { showEditSeasonDialog = false },
             containerColor = CardDark,
@@ -639,7 +629,7 @@ fun DetailScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(
                         value = epCountText,
-                        onValueChange = { epCountText = it.filter { c -> c.isDigit() } },
+                        onValueChange = { epCountText = it.filter(Char::isDigit) },
                         label = { Text("集数 (1~500)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true
@@ -650,9 +640,7 @@ fun DetailScreen(
                                 onDeleteSeason(currentSeason)
                                 showEditSeasonDialog = false
                             }
-                        ) {
-                            Text("删除这一季", color = AuraCoral)
-                        }
+                        ) { Text("删除这一季", color = AuraCoral) }
                     }
                 }
             },
@@ -663,7 +651,7 @@ fun DetailScreen(
                         onUpdateSeasonCount(currentSeason, count)
                         showEditSeasonDialog = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = AuraLime, contentColor = VoidBlack)
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = InkDark)
                 ) { Text("保存") }
             },
             dismissButton = {
@@ -672,11 +660,9 @@ fun DetailScreen(
         )
     }
 
-    // Edit Overall Review & Rating Dialog
     if (showReviewDialog) {
         var reviewText by remember(item.id) { mutableStateOf(item.overallReview) }
         var ratingVal by remember(item.id) { mutableFloatStateOf(item.rating) }
-        var moodVal by remember(item.id) { mutableStateOf(item.moodTag) }
         AlertDialog(
             onDismissRequest = { showReviewDialog = false },
             containerColor = CardDark,
@@ -697,26 +683,8 @@ fun DetailScreen(
                         onValueChange = { ratingVal = (it * 2).toInt() / 2f },
                         valueRange = 0f..10f,
                         steps = 19,
-                        colors = SliderDefaults.colors(thumbColor = AuraLime, activeTrackColor = AuraLime)
+                        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = AuraLime)
                     )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(PresetMoods) { mood ->
-                            val selected = moodVal == mood
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(if (selected) AuraPink else CardElevated)
-                                    .clickable { moodVal = if (selected) "" else mood }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
-                            ) {
-                                Text(
-                                    text = mood,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (selected) VoidBlack else TextPrimary
-                                )
-                            }
-                        }
-                    }
                     OutlinedTextField(
                         value = reviewText,
                         onValueChange = { reviewText = it },
@@ -730,16 +698,10 @@ fun DetailScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        onUpdateMedia(
-                            item.copy(
-                                overallReview = reviewText.trim(),
-                                rating = ratingVal,
-                                moodTag = moodVal
-                            )
-                        )
+                        onUpdateMedia(item.copy(overallReview = reviewText.trim(), rating = ratingVal))
                         showReviewDialog = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = AuraLime, contentColor = VoidBlack)
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = InkDark)
                 ) { Text("保存") }
             },
             dismissButton = {
@@ -748,7 +710,6 @@ fun DetailScreen(
         )
     }
 
-    // Add Diary Note Dialog (with multi-photo still picker!)
     if (showAddNoteDialog) {
         AddNoteDialog(
             isTvShow = item.mediaType == MediaType.TV_SHOW,
@@ -763,7 +724,6 @@ fun DetailScreen(
         )
     }
 
-    // Delete Media Confirmation
     if (showDeleteConfirm) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
@@ -776,7 +736,7 @@ fun DetailScreen(
                         showDeleteConfirm = false
                         onDeleteMedia(item.id)
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = AuraCoral, contentColor = VoidBlack)
+                    colors = ButtonDefaults.buttonColors(containerColor = AuraCoral, contentColor = InkDark)
                 ) { Text("确认删除") }
             },
             dismissButton = {
@@ -785,7 +745,6 @@ fun DetailScreen(
         )
     }
 
-    // Full-screen still viewer
     fullScreenImagePath?.let { path ->
         Dialog(
             onDismissRequest = { fullScreenImagePath = null },
@@ -794,7 +753,7 @@ fun DetailScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.95f))
+                    .background(Color.Black.copy(alpha = 0.96f))
                     .clickable { fullScreenImagePath = null },
                 contentAlignment = Alignment.Center
             ) {
@@ -803,9 +762,7 @@ fun DetailScreen(
                     model = model,
                     contentDescription = "剧照大图",
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp)
+                    modifier = Modifier.fillMaxWidth().padding(16.dp)
                 )
             }
         }
@@ -813,26 +770,20 @@ fun DetailScreen(
 }
 
 @Composable
-private fun SmallActionChip(
-    label: String,
-    accent: Color,
-    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
-    onClick: () -> Unit
+private fun FrostedCircleIconButton(
+    onClick: () -> Unit,
+    content: @Composable () -> Unit
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = Modifier
+            .size(38.dp)
             .clip(CircleShape)
-            .background(CardElevated)
-            .border(1.dp, BorderSubtle, CircleShape)
+            .background(Color.Black.copy(alpha = 0.48f))
+            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
             .clickable { onClick() }
-            .padding(horizontal = 12.dp, vertical = 7.dp)
     ) {
-        if (icon != null) {
-            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(14.dp))
-            Spacer(Modifier.width(5.dp))
-        }
-        Text(text = label, style = MaterialTheme.typography.labelMedium, color = accent)
+        content()
     }
 }
 
@@ -847,9 +798,9 @@ private fun DiaryNoteCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(CardDark)
-            .border(1.dp, BorderSubtle, RoundedCornerShape(18.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(20.dp))
             .padding(14.dp)
     ) {
         Row(
@@ -900,7 +851,7 @@ private fun DiaryNoteCard(
 }
 
 @Composable
-private fun AddNoteDialog(
+fun AddNoteDialog(
     isTvShow: Boolean,
     defaultSeason: Int,
     defaultEpisode: Int?,
@@ -930,7 +881,7 @@ private fun AddNoteDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = CardDark,
-        title = { Text("记一条观影碎碎念", color = TextPrimary) },
+        title = { Text("冲印一条观影碎碎念", color = TextPrimary) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (isTvShow) {
@@ -946,9 +897,9 @@ private fun AddNoteDialog(
                                 .padding(horizontal = 10.dp, vertical = 5.dp)
                         ) {
                             Text(
-                                text = if (linkEpisode) "关联集数 ✓" else "+ 关联到具体集数",
+                                text = if (linkEpisode) "关联集数 ✓" else "+ 关联集数",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (linkEpisode) VoidBlack else TextSecondary
+                                color = if (linkEpisode) InkDark else TextSecondary
                             )
                         }
                         if (linkEpisode) {
@@ -975,11 +926,11 @@ private fun AddNoteDialog(
                 OutlinedTextField(
                     value = content,
                     onValueChange = { content = it },
-                    placeholder = { Text("这集太上头了！写下此刻的想法...", color = TextMuted) },
+                    placeholder = { Text("这一集的配乐像深夜霓虹一样迷人...", color = TextMuted) },
                     minLines = 3,
                     maxLines = 6,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = AuraLime,
+                        focusedBorderColor = Color.White,
                         unfocusedBorderColor = BorderSubtle,
                         focusedTextColor = TextPrimary,
                         unfocusedTextColor = TextPrimary
@@ -1000,15 +951,10 @@ private fun AddNoteDialog(
                         }
                         .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
-                    Icon(
-                        Icons.Rounded.AddPhotoAlternate,
-                        contentDescription = null,
-                        tint = AuraLime,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, tint = AuraLime, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = if (pickedImages.isEmpty()) "贴剧照截图（自动排成胶片条）" else "已选 ${pickedImages.size} 张剧照（点此继续添加）",
+                        text = if (pickedImages.isEmpty()) "贴剧照截图（自动冲印进 35mm 胶片卷）" else "已选 ${pickedImages.size} 张剧照",
                         style = MaterialTheme.typography.labelMedium,
                         color = TextPrimary
                     )
@@ -1046,7 +992,7 @@ private fun AddNoteDialog(
                         pickedImages.toList()
                     )
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = AuraLime, contentColor = VoidBlack)
+                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = InkDark)
             ) {
                 Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))

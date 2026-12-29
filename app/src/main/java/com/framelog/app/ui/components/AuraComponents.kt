@@ -1,11 +1,14 @@
 package com.framelog.app.ui.components
 
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,10 +25,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoGraph
 import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.Movie
-import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.CameraRoll
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Theaters
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -34,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -41,27 +45,73 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.framelog.app.R
 import com.framelog.app.ui.theme.AuraCoral
+import com.framelog.app.ui.theme.AuraCyan
+import com.framelog.app.ui.theme.AuraGold
 import com.framelog.app.ui.theme.AuraLime
 import com.framelog.app.ui.theme.AuraPink
 import com.framelog.app.ui.theme.AuraViolet
+import com.framelog.app.ui.theme.BentoLilac
+import com.framelog.app.ui.theme.BentoMint
 import com.framelog.app.ui.theme.BorderSubtle
 import com.framelog.app.ui.theme.CardDark
 import com.framelog.app.ui.theme.CardElevated
+import com.framelog.app.ui.theme.InkDark
 import com.framelog.app.ui.theme.MonoFont
+import com.framelog.app.ui.theme.StarAssetBg
 import com.framelog.app.ui.theme.SurfaceDark
-import com.framelog.app.ui.theme.TextMuted
 import com.framelog.app.ui.theme.TextPrimary
 import com.framelog.app.ui.theme.TextSecondary
 import com.framelog.app.ui.theme.VoidBlack
 import com.framelog.app.ui.theme.accentForIndex
 import java.io.File
+
+/**
+ * The 4 genuine Nano Banana 3D Star renders (inspired by p5 affinity @电波苏打).
+ */
+enum class NanoStarStyle(
+    val moodLabel: String,
+    val englishName: String,
+    @DrawableRes val resId: Int,
+    val accent: Color
+) {
+    FROSTED("神作", "Frosted Membrane", R.drawable.star_frosted, AuraCyan),
+    SUNSET("上头", "Sunset Neon", R.drawable.star_sunset, AuraCoral),
+    AURORA("治愈", "Aurora Edge", R.drawable.star_aurora, BentoLilac),
+    QUICKSAND("下饭", "Quicksand Glow", R.drawable.star_quicksand, AuraGold);
+
+    companion object {
+        fun fromIndex(index: Int): NanoStarStyle =
+            entries[(index and 0x7FFFFFFF) % entries.size]
+
+        fun fromMood(mood: String): NanoStarStyle? =
+            entries.firstOrNull { it.moodLabel == mood }
+    }
+}
+
+@Composable
+fun NanoStarBadgeImage(
+    style: NanoStarStyle,
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 18.dp
+) {
+    Image(
+        painter = painterResource(id = style.resId),
+        contentDescription = style.moodLabel,
+        contentScale = ContentScale.Crop,
+        modifier = modifier
+            .clip(RoundedCornerShape(cornerRadius))
+            .background(StarAssetBg)
+    )
+}
 
 @Composable
 fun PosterImage(
@@ -85,13 +135,13 @@ fun PosterImage(
             .background(
                 Brush.linearGradient(
                     colors = listOf(
-                        accent.copy(alpha = 0.28f),
-                        CardElevated,
-                        VoidBlack
+                        accent.copy(alpha = 0.42f),
+                        AuraViolet.copy(alpha = 0.25f),
+                        CardDark
                     )
                 )
             )
-            .border(1.dp, BorderSubtle.copy(alpha = 0.7f), shape),
+            .border(1.dp, Color.White.copy(alpha = 0.1f), shape),
         contentAlignment = Alignment.Center
     ) {
         if (model != null) {
@@ -110,14 +160,14 @@ fun PosterImage(
                 Icon(
                     imageVector = Icons.Rounded.Theaters,
                     contentDescription = null,
-                    tint = accent.copy(alpha = 0.85f),
-                    modifier = Modifier.size(22.dp)
+                    tint = TextPrimary.copy(alpha = 0.85f),
+                    modifier = Modifier.size(20.dp)
                 )
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
                 Text(
                     text = title.take(8),
                     style = MaterialTheme.typography.labelMedium,
-                    color = TextPrimary.copy(alpha = 0.85f),
+                    color = TextPrimary.copy(alpha = 0.9f),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -127,76 +177,193 @@ fun PosterImage(
 }
 
 /**
- * Subtle mesh/aura radial glow backdrop inspired by p2 & p5.
+ * p2 Vibrant Multi-Corner Aura Mesh Card (matches Nano Banana Board 1 Home Hero Card!).
  */
 @Composable
-fun AuraGlowHeaderBackdrop(
-    primaryColor: Color = AuraLime,
-    secondaryColor: Color = AuraPink,
-    modifier: Modifier = Modifier
+fun P2AuraHeroContainer(
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 26.dp,
+    content: @Composable BoxScope.() -> Unit
 ) {
-    Canvas(modifier = modifier) {
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(primaryColor.copy(alpha = 0.22f), Color.Transparent),
-                center = Offset(size.width * 0.18f, size.height * 0.25f),
-                radius = size.width * 0.65f
-            ),
-            radius = size.width * 0.65f,
-            center = Offset(size.width * 0.18f, size.height * 0.25f)
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(secondaryColor.copy(alpha = 0.18f), Color.Transparent),
-                center = Offset(size.width * 0.85f, size.height * 0.35f),
-                radius = size.width * 0.55f
-            ),
-            radius = size.width * 0.55f,
-            center = Offset(size.width * 0.85f, size.height * 0.35f)
-        )
-    }
-}
-
-/**
- * Glowing star-aura mood pill inspired by p5.
- */
-@Composable
-fun AuraMoodBadge(
-    mood: String,
-    accent: Color = AuraPink,
-    modifier: Modifier = Modifier
-) {
-    if (mood.isBlank()) return
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    val shape = RoundedCornerShape(cornerRadius)
+    Box(
         modifier = modifier
-            .clip(CircleShape)
-            .background(
-                Brush.horizontalGradient(
-                    listOf(accent.copy(alpha = 0.22f), AuraViolet.copy(alpha = 0.18f))
+            .clip(shape)
+            .drawBehind {
+                // Base deep warm plum
+                drawRect(color = Color(0xFF2B1838))
+                // Top-left hot magenta-pink bloom
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0xFFFF49B8), Color.Transparent),
+                        center = Offset(size.width * 0.16f, size.height * 0.15f),
+                        radius = size.width * 0.72f
+                    ),
+                    radius = size.width * 0.72f,
+                    center = Offset(size.width * 0.16f, size.height * 0.15f)
                 )
-            )
-            .border(1.dp, accent.copy(alpha = 0.55f), CircleShape)
-            .padding(horizontal = 9.dp, vertical = 4.dp)
+                // Top-right luminous lime-yellow bloom
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0xFFD8FF56), Color.Transparent),
+                        center = Offset(size.width * 0.88f, size.height * 0.18f),
+                        radius = size.width * 0.65f
+                    ),
+                    radius = size.width * 0.65f,
+                    center = Offset(size.width * 0.88f, size.height * 0.18f)
+                )
+                // Bottom-left warm tangerine-amber bloom
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0xFFFF833A), Color.Transparent),
+                        center = Offset(size.width * 0.22f, size.height * 0.92f),
+                        radius = size.width * 0.68f
+                    ),
+                    radius = size.width * 0.68f,
+                    center = Offset(size.width * 0.22f, size.height * 0.92f)
+                )
+                // Bottom-right electric cobalt-violet bloom
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0xFF4C6FFF), Color.Transparent),
+                        center = Offset(size.width * 0.88f, size.height * 0.92f),
+                        radius = size.width * 0.6f
+                    ),
+                    radius = size.width * 0.6f,
+                    center = Offset(size.width * 0.88f, size.height * 0.92f)
+                )
+            },
+        content = content
+    )
+}
+
+/**
+ * p3 Cyber-Funk Halftone-Dithered Rainbow Banner (matches Board 2 Screen 06 "NEW ENTRY · 添加剧集"!).
+ */
+@Composable
+fun P3DitherHeaderBanner(
+    title: String,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(92.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .drawBehind {
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(
+                            Color(0xFFE5FA75),
+                            Color(0xFF8FF2D4),
+                            Color(0xFFF9A48B)
+                        )
+                    )
+                )
+                // Halftone dither matrix overlay
+                val step = 6.dp.toPx()
+                val dotR = 0.9.dp.toPx()
+                var y = step / 2f
+                while (y < size.height) {
+                    var x = step / 2f
+                    while (x < size.width) {
+                        drawCircle(
+                            color = Color.Black.copy(alpha = 0.11f),
+                            radius = dotR,
+                            center = Offset(x, y)
+                        )
+                        x += step
+                    }
+                    y += step
+                }
+            }
+            .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
-        Icon(
-            imageVector = Icons.Rounded.AutoAwesome,
-            contentDescription = null,
-            tint = accent,
-            modifier = Modifier.size(12.dp)
-        )
-        Spacer(Modifier.width(4.dp))
+        // Pixel-bordered close button at top-right
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .size(24.dp)
+                .border(1.5.dp, InkDark, RoundedCornerShape(3.dp))
+                .clickable { onClose() },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "×",
+                fontFamily = MonoFont,
+                fontWeight = FontWeight.Black,
+                fontSize = 15.sp,
+                color = InkDark
+            )
+        }
+
         Text(
-            text = mood,
-            style = MaterialTheme.typography.labelMedium,
-            color = TextPrimary
+            text = title,
+            fontFamily = MonoFont,
+            fontWeight = FontWeight.Black,
+            fontSize = 17.sp,
+            color = InkDark,
+            modifier = Modifier.align(Alignment.Center)
         )
     }
 }
 
 /**
- * 35mm Film Strip still gallery inspired by p10.
- * Renders horizontal stills framed with authentic film sprocket holes.
+ * p3 Retro 90s Bevelled Button with Halftone Dither Glow (matches Board 1 Screen 03 "写一条想法"!).
+ */
+@Composable
+fun P3RetroBevelButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .drawBehind {
+                // Soft white halftone dither halo around the retro button
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color.White.copy(alpha = 0.24f), Color.Transparent),
+                        center = center,
+                        radius = size.maxDimension * 0.72f
+                    ),
+                    radius = size.maxDimension * 0.72f,
+                    center = center
+                )
+            }
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .background(Color(0xFFE6E7EE))
+                .drawBehind {
+                    val stroke = 2.5.dp.toPx()
+                    // Top & Left white bevel highlight
+                    drawRect(Color.White, Offset.Zero, Size(size.width, stroke))
+                    drawRect(Color.White, Offset.Zero, Size(stroke, size.height))
+                    // Bottom & Right dark slate shadow
+                    drawRect(Color(0xFF5A5B6B), Offset(0f, size.height - stroke), Size(size.width, stroke))
+                    drawRect(Color(0xFF5A5B6B), Offset(size.width - stroke, 0f), Size(stroke, size.height))
+                }
+                .clickable { onClick() }
+                .padding(horizontal = 28.dp, vertical = 11.dp)
+        ) {
+            Text(
+                text = text,
+                fontFamily = MonoFont,
+                fontWeight = FontWeight.Black,
+                fontSize = 14.sp,
+                color = InkDark
+            )
+        }
+    }
+}
+
+/**
+ * Horizontal 35mm Film Strip gallery (for inline stills inside DetailScreen).
  */
 @Composable
 fun FilmStripGallery(
@@ -225,9 +392,9 @@ fun FilmStripGallery(
                     modifier = Modifier
                         .width(156.dp)
                         .height(94.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(4.dp))
                         .background(CardDark)
-                        .border(1.dp, Color(0xFF262630), RoundedCornerShape(6.dp))
+                        .border(1.dp, Color(0xFF262630), RoundedCornerShape(4.dp))
                         .clickable { onImageClick(path) }
                 ) {
                     AsyncImage(
@@ -252,16 +419,16 @@ private fun FilmSprocketRow() {
             .height(7.dp)
             .padding(horizontal = 8.dp)
     ) {
-        val holeW = 9.dp.toPx()
+        val holeW = 8.dp.toPx()
         val holeH = 5.dp.toPx()
-        val gap = 10.dp.toPx()
+        val gap = 9.dp.toPx()
         var x = 0f
         while (x + holeW <= size.width) {
             drawRoundRect(
-                color = Color(0xFF2A2A36),
+                color = Color(0xFF332D26),
                 topLeft = Offset(x, (size.height - holeH) / 2f),
                 size = Size(holeW, holeH),
-                cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+                cornerRadius = CornerRadius(1.8.dp.toPx(), 1.8.dp.toPx())
             )
             x += holeW + gap
         }
@@ -269,13 +436,14 @@ private fun FilmSprocketRow() {
 }
 
 enum class MainTab(val route: String, val label: String, val icon: ImageVector) {
-    HOME("home", "片单", Icons.Rounded.Movie),
-    CALENDAR("calendar", "日历", Icons.Rounded.CalendarMonth),
-    SETTINGS("settings", "设置", Icons.Rounded.Settings)
+    HOME("home", "片单", Icons.Rounded.Home),
+    CALENDAR("calendar", "月历", Icons.Rounded.CalendarMonth),
+    SPECTRUM("spectrum", "光谱", Icons.Rounded.AutoGraph),
+    FILM_ROLL("filmroll", "胶片", Icons.Rounded.CameraRoll)
 }
 
 /**
- * Floating pill navigation bar + independent circular add button (p1, p6, p7).
+ * Sleek translucent floating pill dock + luminous add button (Nano Banana Board 1!).
  */
 @Composable
 fun FloatingPillBottomBar(
@@ -287,58 +455,48 @@ fun FloatingPillBottomBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .padding(horizontal = 20.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
             modifier = Modifier
                 .weight(1f)
-                .height(58.dp)
+                .height(54.dp)
                 .clip(CircleShape)
-                .background(SurfaceDark.copy(alpha = 0.96f))
-                .border(1.dp, BorderSubtle, CircleShape)
-                .padding(horizontal = 6.dp),
+                .background(Color(0xFF1A1A22).copy(alpha = 0.94f))
+                .border(1.dp, Color.White.copy(alpha = 0.1f), CircleShape)
+                .padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
             MainTab.entries.forEach { tab ->
                 val selected = currentRoute == tab.route
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
+                        .size(40.dp)
                         .clip(CircleShape)
-                        .background(if (selected) CardElevated else Color.Transparent)
+                        .background(if (selected) Color.White.copy(alpha = 0.14f) else Color.Transparent)
                         .clickable { onTabSelected(tab) }
-                        .padding(horizontal = if (selected) 16.dp else 12.dp, vertical = 10.dp)
                 ) {
                     Icon(
                         imageVector = tab.icon,
                         contentDescription = tab.label,
-                        tint = if (selected) AuraLime else TextSecondary,
-                        modifier = Modifier.size(20.dp)
+                        tint = if (selected) Color.White else TextSecondary,
+                        modifier = Modifier.size(21.dp)
                     )
-                    if (selected) {
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = tab.label,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = TextPrimary
-                        )
-                    }
                 }
             }
         }
 
-        // Glowing circular Add button
         Box(
             modifier = Modifier
-                .size(58.dp)
+                .size(54.dp)
                 .clip(CircleShape)
                 .background(
                     Brush.linearGradient(
-                        listOf(AuraLime, AuraCoral)
+                        listOf(BentoMint, AuraLime, AuraCoral)
                     )
                 )
                 .clickable { onAddClick() },
@@ -347,8 +505,8 @@ fun FloatingPillBottomBar(
             Icon(
                 imageVector = Icons.Rounded.Add,
                 contentDescription = "添加影片",
-                tint = VoidBlack,
-                modifier = Modifier.size(28.dp)
+                tint = InkDark,
+                modifier = Modifier.size(26.dp)
             )
         }
     }
@@ -367,9 +525,8 @@ fun MonoMetricPill(
         fontSize = 11.sp,
         color = accent,
         modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(CircleShape)
             .background(accent.copy(alpha = 0.14f))
-            .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
-            .padding(horizontal = 8.dp, vertical = 3.dp)
+            .padding(horizontal = 9.dp, vertical = 3.dp)
     )
 }

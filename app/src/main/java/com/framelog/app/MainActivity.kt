@@ -32,8 +32,10 @@ import com.framelog.app.ui.components.MainTab
 import com.framelog.app.ui.screens.AddEditMediaScreen
 import com.framelog.app.ui.screens.CalendarScreen
 import com.framelog.app.ui.screens.DetailScreen
+import com.framelog.app.ui.screens.FilmRollScreen
 import com.framelog.app.ui.screens.HomeScreen
 import com.framelog.app.ui.screens.SettingsScreen
+import com.framelog.app.ui.screens.SpectrumStatsScreen
 import com.framelog.app.ui.theme.FrameLogTheme
 import com.framelog.app.ui.theme.VoidBlack
 import kotlinx.coroutines.launch
@@ -65,7 +67,20 @@ private fun FrameLogRoot(app: FrameLogApplication) {
     val summaries by app.repository.observeMediaSummaries().collectAsState(initial = emptyList())
     val settings by app.settingsRepository.settingsFlow.collectAsState(initial = UserSettings())
     val stats by app.repository.observeStats().collectAsState(
-        initial = WatchStats(0, 0, 0, 0, 0, 0, 0)
+        initial = WatchStats(
+            totalMoviesCompleted = 0,
+            totalShowsCount = 0,
+            totalEpisodesWatched = 0,
+            todayEpisodesWatched = 0,
+            planToWatchCount = 0,
+            thisMonthEpisodes = 0,
+            thisYearItemsCompleted = 0,
+            totalNotesCount = 0,
+            bestDayEpisodeCount = 0,
+            weekdayCounts = List(7) { 0 },
+            spectrumBreakdown = listOf("剧集" to 65, "电影" to 23, "想看" to 12),
+            completionPercent = 0
+        )
     )
     val allNotes by app.repository.observeAllNotesWithMedia().collectAsState(initial = emptyList())
 
@@ -74,11 +89,7 @@ private fun FrameLogRoot(app: FrameLogApplication) {
         app.repository.observeCalendarMonth(calendarMonth)
     }.collectAsState(initial = emptyMap())
 
-    val showBottomBar = currentRoute in listOf(
-        MainTab.HOME.route,
-        MainTab.CALENDAR.route,
-        MainTab.SETTINGS.route
-    )
+    val showBottomBar = currentRoute in MainTab.entries.map { it.route }
 
     Box(
         modifier = Modifier
@@ -95,6 +106,11 @@ private fun FrameLogRoot(app: FrameLogApplication) {
             composable(MainTab.HOME.route) {
                 HomeScreen(
                     summaries = summaries,
+                    stats = stats,
+                    mascotStarIndex = settings.mascotStarIndex,
+                    onCycleMascotStar = {
+                        scope.launch { app.settingsRepository.cycleMascotStar() }
+                    },
                     isGridMode = settings.isPosterGridMode,
                     onToggleGridMode = { grid ->
                         scope.launch { app.settingsRepository.setPosterGridMode(grid) }
@@ -103,7 +119,8 @@ private fun FrameLogRoot(app: FrameLogApplication) {
                     onQuickPlusOne = { id ->
                         scope.launch { app.repository.markNextEpisodeWatched(id) }
                     },
-                    onAddClick = { navController.navigate("add") }
+                    onAddClick = { navController.navigate("add") },
+                    onOpenSettings = { navController.navigate("settings") }
                 )
             }
 
@@ -112,17 +129,43 @@ private fun FrameLogRoot(app: FrameLogApplication) {
                     yearMonth = calendarMonth,
                     onChangeMonth = { calendarMonth = it },
                     calendarData = calendarData,
-                    stats = stats,
-                    allNotes = allNotes,
-                    storageHelper = app.storageHelper,
-                    onOpenMedia = { id -> navController.navigate("detail/$id") }
+                    onOpenMedia = { id -> navController.navigate("detail/$id") },
+                    onAddClick = { navController.navigate("add") }
                 )
             }
 
-            composable(MainTab.SETTINGS.route) {
+            composable(MainTab.SPECTRUM.route) {
+                SpectrumStatsScreen(stats = stats)
+            }
+
+            composable(MainTab.FILM_ROLL.route) {
+                FilmRollScreen(
+                    allNotes = allNotes,
+                    summaries = summaries,
+                    storageHelper = app.storageHelper,
+                    onOpenMedia = { id -> navController.navigate("detail/$id") },
+                    onQuickAddNote = { mediaId, content, seasonNum, epNum, images ->
+                        scope.launch {
+                            app.repository.addDiaryNote(
+                                mediaId = mediaId,
+                                content = content,
+                                seasonNumber = seasonNum,
+                                episodeNumber = epNum,
+                                imagePaths = images
+                            )
+                        }
+                    }
+                )
+            }
+
+            composable("settings") {
                 SettingsScreen(
                     settings = settings,
                     backupManager = app.backupManager,
+                    onBack = { navController.popBackStack() },
+                    onSelectMascotStar = { idx ->
+                        scope.launch { app.settingsRepository.setMascotStar(idx) }
+                    },
                     onSaveGithubRepo = { repo ->
                         scope.launch { app.settingsRepository.updateGithubRepo(repo) }
                     },

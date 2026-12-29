@@ -30,6 +30,13 @@ data class MediaSummary(
             else -> (watchedEpisodes.toFloat() / totalEpisodes.toFloat()).coerceIn(0f, 1f)
         }
 
+    val activeSeasonFraction: Float
+        get() = when {
+            item.mediaType == MediaType.MOVIE -> progressFraction
+            activeSeasonTotal <= 0 -> 0f
+            else -> (activeSeasonWatched.toFloat() / activeSeasonTotal.toFloat()).coerceIn(0f, 1f)
+        }
+
     val progressBadgeText: String
         get() = when {
             item.mediaType == MediaType.MOVIE -> item.watchStatus.label
@@ -75,10 +82,15 @@ data class WatchStats(
     val totalMoviesCompleted: Int,
     val totalShowsCount: Int,
     val totalEpisodesWatched: Int,
+    val todayEpisodesWatched: Int,
+    val planToWatchCount: Int,
     val thisMonthEpisodes: Int,
     val thisYearItemsCompleted: Int,
     val totalNotesCount: Int,
-    val bestDayEpisodeCount: Int
+    val bestDayEpisodeCount: Int,
+    val weekdayCounts: List<Int>, // Mon(0) .. Sun(6)
+    val spectrumBreakdown: List<Pair<String, Int>>, // Label -> percentage
+    val completionPercent: Int
 )
 
 class FrameLogRepository(private val db: FrameLogDatabase) {
@@ -108,7 +120,6 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
                     (1..season.episodeCount).count { ep -> (season.seasonNumber to ep) in watchedSet }
                 }
 
-                // Active season = first incomplete season, or last season if all complete
                 val activeSeason = seasons.firstOrNull { season ->
                     val seasonWatched = (1..season.episodeCount).count { ep ->
                         (season.seasonNumber to ep) in watchedSet
@@ -177,7 +188,7 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
     }
 
     fun observeCalendarMonth(yearMonth: YearMonth): Flow<Map<LocalDate, CalendarDayActivity>> {
-        val monthPrefix = yearMonth.toString() // YYYY-MM
+        val monthPrefix = yearMonth.toString()
         return combine(
             mediaDao.observeAll(),
             episodeDao.observeWatchedInMonth(monthPrefix),
@@ -215,7 +226,7 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
                     val label = if (sorted.size == 1) {
                         "S%02dE%02d".format(first.seasonNumber, first.episodeNumber)
                     } else if (first.seasonNumber == last.seasonNumber) {
-                        "S%02d E%02d-E%02d · 共%d集".format(first.seasonNumber, first.episodeNumber, last.episodeNumber, sorted.size)
+                        "S%02d E%02d-E%02d · %d集".format(first.seasonNumber, first.episodeNumber, last.episodeNumber, sorted.size)
                     } else {
                         "共刷 %d 集".format(sorted.size)
                     }
@@ -264,14 +275,19 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
     }
 
     fun observeStats(): Flow<WatchStats> {
+        val todayStr = LocalDate.now().toString()
         val currentMonthPrefix = YearMonth.now().toString()
         val currentYearPrefix = LocalDate.now().year.toString()
         return combine(
             mediaDao.observeAll(),
+            seasonDao.observeAll(),
             episodeDao.observeAll(),
             noteDao.observeAll()
-        ) { items, episodes, notes ->
+        ) { items, seasons, episodes, notes ->
             val watchedEps = episodes.filter { it.isWatched }
+            val todayCount = watchedEps.count { it.watchedDate == todayStr } +
+                items.count { it.mediaType == MediaType.MOVIE && it.completedDate == todayStr }
+
             val bestDay = watchedEps
                 .mapNotNull { it.watchedDate }
                 .groupingBy { it }
@@ -279,16 +295,60 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
                 .values
                 .maxOrNull() ?: 0
 
+            // Weekday counts Mon(1)..Sun(7)
+            val weekBuckets = IntArray(7)
+            watchedEps.forEach { ep ->
+                val d = ep.watchedDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                if (d != null) {
+                    val idx = d.dayOfWeek.value - 1 // 0..6
+                    if (idx in 0..6) weekBuckets[idx]++
+                }
+            }
+
+            // Spectrum breakdown (by mood tag or media category)
+            val moodCounts = items.filter { it.moodTag.isNotBlank() }
+                .groupingBy { it.moodTag }
+                .eachCount()
+                .entries
+                .sortedByDescending { it.value }
+                .take(3)
+
+            val spectrum = if (moodCounts.isNotEmpty()) {
+                val sum = moodCounts.sumOf { it.value }.coerceAtLeast(1)
+                moodCounts.map { it.key to ((it.value * 100f) / sum).toInt() }
+            } else {
+                val total = items.size.coerceAtLeast(1)
+                val tvPct = ((items.count { it.mediaType == MediaType.TV_SHOW } * 100f) / total).toInt()
+                val donePct = ((items.count { it.watchStatus == WatchStatus.COMPLETED } * 100f) / total).toInt()
+                val wishPct = (100 - tvPct).coerceAtLeast(0)
+                if (items.isEmpty()) {
+                    listOf("剧集" to 65, "电影" to 23, "想看" to 12)
+                } else {
+                    listOf("剧集占比" to tvPct, "已看完结" to donePct, "电影占比" to wishPct)
+                }
+            }
+
+            val totalPlannedEps = seasons.sumOf { it.episodeCount } + items.count { it.mediaType == MediaType.MOVIE }
+            val totalDoneUnits = watchedEps.size + items.count { it.mediaType == MediaType.MOVIE && it.watchStatus == WatchStatus.COMPLETED }
+            val completionPct = if (totalPlannedEps > 0) {
+                ((totalDoneUnits * 100f) / totalPlannedEps).toInt().coerceIn(0, 100)
+            } else 0
+
             WatchStats(
                 totalMoviesCompleted = items.count { it.mediaType == MediaType.MOVIE && it.watchStatus == WatchStatus.COMPLETED },
                 totalShowsCount = items.count { it.mediaType == MediaType.TV_SHOW },
                 totalEpisodesWatched = watchedEps.size,
+                todayEpisodesWatched = todayCount,
+                planToWatchCount = items.count { it.watchStatus == WatchStatus.PLAN_TO_WATCH },
                 thisMonthEpisodes = watchedEps.count { it.watchedDate?.startsWith(currentMonthPrefix) == true },
                 thisYearItemsCompleted = items.count {
                     it.watchStatus == WatchStatus.COMPLETED && it.completedDate?.startsWith(currentYearPrefix) == true
                 },
                 totalNotesCount = notes.size,
-                bestDayEpisodeCount = bestDay
+                bestDayEpisodeCount = bestDay,
+                weekdayCounts = weekBuckets.toList(),
+                spectrumBreakdown = spectrum,
+                completionPercent = completionPct
             )
         }
     }
@@ -386,15 +446,6 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
             episodeDao.upsertAll(toUpsert)
             syncShowStatusAfterEpisodeChange(mediaId, now, date.toString())
         }
-    }
-
-    suspend fun markUpToEpisode(mediaId: Long, seasonNumber: Int, upToEpisode: Int) {
-        setEpisodesWatchedBatch(
-            mediaId = mediaId,
-            seasonNumber = seasonNumber,
-            episodeNumbers = (1..upToEpisode).toList(),
-            watched = true
-        )
     }
 
     suspend fun markNextEpisodeWatched(mediaId: Long) {
