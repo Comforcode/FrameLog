@@ -1,0 +1,516 @@
+package com.framelog.app.data
+
+import androidx.room.withTransaction
+import com.framelog.app.data.local.DiaryNoteEntity
+import com.framelog.app.data.local.EpisodeProgressEntity
+import com.framelog.app.data.local.FrameLogDatabase
+import com.framelog.app.data.local.MediaItemEntity
+import com.framelog.app.data.local.MediaType
+import com.framelog.app.data.local.SeasonEntity
+import com.framelog.app.data.local.WatchStatus
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import java.time.LocalDate
+import java.time.YearMonth
+
+data class MediaSummary(
+    val item: MediaItemEntity,
+    val seasons: List<SeasonEntity>,
+    val watchedEpisodes: Int,
+    val totalEpisodes: Int,
+    val activeSeasonNumber: Int,
+    val activeSeasonWatched: Int,
+    val activeSeasonTotal: Int,
+    val noteCount: Int
+) {
+    val progressFraction: Float
+        get() = when {
+            item.mediaType == MediaType.MOVIE -> if (item.watchStatus == WatchStatus.COMPLETED) 1f else 0f
+            totalEpisodes <= 0 -> 0f
+            else -> (watchedEpisodes.toFloat() / totalEpisodes.toFloat()).coerceIn(0f, 1f)
+        }
+
+    val progressBadgeText: String
+        get() = when {
+            item.mediaType == MediaType.MOVIE -> item.watchStatus.label
+            seasons.isEmpty() -> "未设季集"
+            else -> "S%02d · %d/%d".format(activeSeasonNumber, activeSeasonWatched, activeSeasonTotal)
+        }
+}
+
+data class MediaDetailData(
+    val item: MediaItemEntity,
+    val seasons: List<SeasonEntity>,
+    val watchedMap: Map<Pair<Int, Int>, EpisodeProgressEntity>,
+    val notes: List<DiaryNoteEntity>
+)
+
+data class CalendarDayActivity(
+    val date: LocalDate,
+    val totalCount: Int,
+    val primaryPosterPath: String,
+    val primaryTitle: String,
+    val primaryAccentIndex: Int,
+    val entries: List<CalendarLogEntry>,
+    val notes: List<DiaryNoteWithMedia>
+)
+
+data class CalendarLogEntry(
+    val mediaId: Long,
+    val title: String,
+    val posterPath: String,
+    val mediaType: MediaType,
+    val summaryLabel: String,
+    val episodeCount: Int
+)
+
+data class DiaryNoteWithMedia(
+    val note: DiaryNoteEntity,
+    val mediaTitle: String,
+    val posterPath: String,
+    val accentColorIndex: Int
+)
+
+data class WatchStats(
+    val totalMoviesCompleted: Int,
+    val totalShowsCount: Int,
+    val totalEpisodesWatched: Int,
+    val thisMonthEpisodes: Int,
+    val thisYearItemsCompleted: Int,
+    val totalNotesCount: Int,
+    val bestDayEpisodeCount: Int
+)
+
+class FrameLogRepository(private val db: FrameLogDatabase) {
+
+    private val mediaDao = db.mediaItemDao()
+    private val seasonDao = db.seasonDao()
+    private val episodeDao = db.episodeProgressDao()
+    private val noteDao = db.diaryNoteDao()
+
+    fun observeMediaSummaries(): Flow<List<MediaSummary>> {
+        return combine(
+            mediaDao.observeAll(),
+            seasonDao.observeAll(),
+            episodeDao.observeAll(),
+            noteDao.observeAll()
+        ) { items, allSeasons, allEpisodes, allNotes ->
+            val seasonsByMedia = allSeasons.groupBy { it.mediaId }
+            val watchedByMedia = allEpisodes.filter { it.isWatched }.groupBy { it.mediaId }
+            val notesByMedia = allNotes.groupBy { it.mediaId }
+
+            items.map { item ->
+                val seasons = seasonsByMedia[item.id].orEmpty().sortedBy { it.seasonNumber }
+                val watched = watchedByMedia[item.id].orEmpty()
+                val watchedSet = watched.map { it.seasonNumber to it.episodeNumber }.toSet()
+                val totalEps = seasons.sumOf { it.episodeCount }
+                val validWatchedCount = seasons.sumOf { season ->
+                    (1..season.episodeCount).count { ep -> (season.seasonNumber to ep) in watchedSet }
+                }
+
+                // Active season = first incomplete season, or last season if all complete
+                val activeSeason = seasons.firstOrNull { season ->
+                    val seasonWatched = (1..season.episodeCount).count { ep ->
+                        (season.seasonNumber to ep) in watchedSet
+                    }
+                    seasonWatched < season.episodeCount
+                } ?: seasons.lastOrNull()
+
+                val activeSeasonNum = activeSeason?.seasonNumber ?: 1
+                val activeSeasonTotal = activeSeason?.episodeCount ?: 0
+                val activeSeasonWatched = if (activeSeason != null) {
+                    (1..activeSeason.episodeCount).count { ep ->
+                        (activeSeason.seasonNumber to ep) in watchedSet
+                    }
+                } else 0
+
+                MediaSummary(
+                    item = item,
+                    seasons = seasons,
+                    watchedEpisodes = validWatchedCount,
+                    totalEpisodes = totalEps,
+                    activeSeasonNumber = activeSeasonNum,
+                    activeSeasonWatched = activeSeasonWatched,
+                    activeSeasonTotal = activeSeasonTotal,
+                    noteCount = notesByMedia[item.id]?.size ?: 0
+                )
+            }
+        }
+    }
+
+    fun observeMediaDetail(mediaId: Long): Flow<MediaDetailData?> {
+        return combine(
+            mediaDao.observeById(mediaId),
+            seasonDao.observeForMedia(mediaId),
+            episodeDao.observeForMedia(mediaId),
+            noteDao.observeForMedia(mediaId)
+        ) { item, seasons, episodes, notes ->
+            item?.let {
+                MediaDetailData(
+                    item = it,
+                    seasons = seasons.sortedBy { s -> s.seasonNumber },
+                    watchedMap = episodes
+                        .filter { ep -> ep.isWatched }
+                        .associateBy { ep -> ep.seasonNumber to ep.episodeNumber },
+                    notes = notes
+                )
+            }
+        }
+    }
+
+    fun observeAllNotesWithMedia(): Flow<List<DiaryNoteWithMedia>> {
+        return combine(
+            noteDao.observeAll(),
+            mediaDao.observeAll()
+        ) { notes, items ->
+            val map = items.associateBy { it.id }
+            notes.mapNotNull { note ->
+                val media = map[note.mediaId] ?: return@mapNotNull null
+                DiaryNoteWithMedia(
+                    note = note,
+                    mediaTitle = media.title,
+                    posterPath = media.posterPath,
+                    accentColorIndex = media.accentColorIndex
+                )
+            }
+        }
+    }
+
+    fun observeCalendarMonth(yearMonth: YearMonth): Flow<Map<LocalDate, CalendarDayActivity>> {
+        val monthPrefix = yearMonth.toString() // YYYY-MM
+        return combine(
+            mediaDao.observeAll(),
+            episodeDao.observeWatchedInMonth(monthPrefix),
+            noteDao.observeAll()
+        ) { items, episodes, allNotes ->
+            val mediaMap = items.associateBy { it.id }
+            val monthNotes = allNotes.filter { it.noteDate.startsWith(monthPrefix) }
+            val completedMovies = items.filter {
+                it.mediaType == MediaType.MOVIE &&
+                    it.watchStatus == WatchStatus.COMPLETED &&
+                    it.completedDate?.startsWith(monthPrefix) == true
+            }
+
+            val dates = buildSet {
+                episodes.mapNotNull { it.watchedDate }.forEach { runCatching { LocalDate.parse(it) }.getOrNull()?.let(::add) }
+                completedMovies.mapNotNull { it.completedDate }.forEach { runCatching { LocalDate.parse(it) }.getOrNull()?.let(::add) }
+                monthNotes.forEach { runCatching { LocalDate.parse(it.noteDate) }.getOrNull()?.let(::add) }
+            }
+
+            dates.associateWith { date ->
+                val dateStr = date.toString()
+                val dayEps = episodes.filter { it.watchedDate == dateStr }
+                val dayMovies = completedMovies.filter { it.completedDate == dateStr }
+                val dayNotes = monthNotes.filter { it.noteDate == dateStr }.mapNotNull { n ->
+                    val m = mediaMap[n.mediaId] ?: return@mapNotNull null
+                    DiaryNoteWithMedia(n, m.title, m.posterPath, m.accentColorIndex)
+                }
+
+                val entries = mutableListOf<CalendarLogEntry>()
+                dayEps.groupBy { it.mediaId }.forEach { (mediaId, eps) ->
+                    val media = mediaMap[mediaId] ?: return@forEach
+                    val sorted = eps.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
+                    val first = sorted.first()
+                    val last = sorted.last()
+                    val label = if (sorted.size == 1) {
+                        "S%02dE%02d".format(first.seasonNumber, first.episodeNumber)
+                    } else if (first.seasonNumber == last.seasonNumber) {
+                        "S%02d E%02d-E%02d · 共%d集".format(first.seasonNumber, first.episodeNumber, last.episodeNumber, sorted.size)
+                    } else {
+                        "共刷 %d 集".format(sorted.size)
+                    }
+                    entries.add(
+                        CalendarLogEntry(
+                            mediaId = mediaId,
+                            title = media.title,
+                            posterPath = media.posterPath,
+                            mediaType = media.mediaType,
+                            summaryLabel = label,
+                            episodeCount = sorted.size
+                        )
+                    )
+                }
+
+                dayMovies.forEach { movie ->
+                    entries.add(
+                        CalendarLogEntry(
+                            mediaId = movie.id,
+                            title = movie.title,
+                            posterPath = movie.posterPath,
+                            mediaType = MediaType.MOVIE,
+                            summaryLabel = "看完电影",
+                            episodeCount = 1
+                        )
+                    )
+                }
+
+                val primaryEntry = entries.maxByOrNull { it.episodeCount }
+                val primaryMedia = primaryEntry?.let { mediaMap[it.mediaId] }
+                    ?: dayNotes.firstOrNull()?.let { mediaMap[it.note.mediaId] }
+
+                val totalCount = dayEps.size + dayMovies.size
+
+                CalendarDayActivity(
+                    date = date,
+                    totalCount = totalCount.coerceAtLeast(if (dayNotes.isNotEmpty()) 1 else 0),
+                    primaryPosterPath = primaryMedia?.posterPath ?: "",
+                    primaryTitle = primaryMedia?.title ?: "",
+                    primaryAccentIndex = primaryMedia?.accentColorIndex ?: 0,
+                    entries = entries,
+                    notes = dayNotes
+                )
+            }
+        }
+    }
+
+    fun observeStats(): Flow<WatchStats> {
+        val currentMonthPrefix = YearMonth.now().toString()
+        val currentYearPrefix = LocalDate.now().year.toString()
+        return combine(
+            mediaDao.observeAll(),
+            episodeDao.observeAll(),
+            noteDao.observeAll()
+        ) { items, episodes, notes ->
+            val watchedEps = episodes.filter { it.isWatched }
+            val bestDay = watchedEps
+                .mapNotNull { it.watchedDate }
+                .groupingBy { it }
+                .eachCount()
+                .values
+                .maxOrNull() ?: 0
+
+            WatchStats(
+                totalMoviesCompleted = items.count { it.mediaType == MediaType.MOVIE && it.watchStatus == WatchStatus.COMPLETED },
+                totalShowsCount = items.count { it.mediaType == MediaType.TV_SHOW },
+                totalEpisodesWatched = watchedEps.size,
+                thisMonthEpisodes = watchedEps.count { it.watchedDate?.startsWith(currentMonthPrefix) == true },
+                thisYearItemsCompleted = items.count {
+                    it.watchStatus == WatchStatus.COMPLETED && it.completedDate?.startsWith(currentYearPrefix) == true
+                },
+                totalNotesCount = notes.size,
+                bestDayEpisodeCount = bestDay
+            )
+        }
+    }
+
+    suspend fun createMedia(
+        title: String,
+        originalTitle: String = "",
+        mediaType: MediaType,
+        watchStatus: WatchStatus,
+        posterPath: String = "",
+        releaseYear: Int? = null,
+        rating: Float = 0f,
+        tags: String = "",
+        moodTag: String = "",
+        seasonEpisodeCounts: List<Int> = emptyList(),
+        tmdbId: Int? = null
+    ): Long = db.withTransaction {
+        val now = System.currentTimeMillis()
+        val today = LocalDate.now().toString()
+        val item = MediaItemEntity(
+            title = title.trim(),
+            originalTitle = originalTitle.trim(),
+            mediaType = mediaType,
+            watchStatus = watchStatus,
+            posterPath = posterPath,
+            releaseYear = releaseYear,
+            rating = rating,
+            tags = tags.trim(),
+            moodTag = moodTag,
+            accentColorIndex = (title.hashCode() and 0x7FFFFFFF) % 6,
+            tmdbId = tmdbId,
+            createdAt = now,
+            updatedAt = now,
+            completedDate = if (watchStatus == WatchStatus.COMPLETED) today else null
+        )
+        val mediaId = mediaDao.insert(item)
+        if (mediaType == MediaType.TV_SHOW) {
+            val counts = if (seasonEpisodeCounts.isEmpty()) listOf(12) else seasonEpisodeCounts
+            val seasons = counts.mapIndexed { idx, epCount ->
+                SeasonEntity(
+                    mediaId = mediaId,
+                    seasonNumber = idx + 1,
+                    title = "第 ${idx + 1} 季",
+                    episodeCount = epCount.coerceIn(1, 500)
+                )
+            }
+            seasonDao.insertAll(seasons)
+        }
+        mediaId
+    }
+
+    suspend fun updateMediaItem(item: MediaItemEntity) {
+        val today = LocalDate.now().toString()
+        val updated = item.copy(
+            updatedAt = System.currentTimeMillis(),
+            completedDate = if (item.watchStatus == WatchStatus.COMPLETED) {
+                item.completedDate ?: today
+            } else {
+                item.completedDate
+            }
+        )
+        mediaDao.update(updated)
+    }
+
+    suspend fun deleteMediaById(mediaId: Long) {
+        mediaDao.deleteById(mediaId)
+    }
+
+    suspend fun setEpisodesWatchedBatch(
+        mediaId: Long,
+        seasonNumber: Int,
+        episodeNumbers: Collection<Int>,
+        watched: Boolean,
+        date: LocalDate = LocalDate.now()
+    ) {
+        if (episodeNumbers.isEmpty()) return
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            val dateStr = if (watched) date.toString() else null
+            val existing = episodeDao.getForMedia(mediaId)
+                .associateBy { it.seasonNumber to it.episodeNumber }
+
+            val toUpsert = episodeNumbers.map { epNum ->
+                val prev = existing[seasonNumber to epNum]
+                EpisodeProgressEntity(
+                    id = prev?.id ?: 0,
+                    mediaId = mediaId,
+                    seasonNumber = seasonNumber,
+                    episodeNumber = epNum,
+                    isWatched = watched,
+                    watchedAt = if (watched) now else null,
+                    watchedDate = dateStr
+                )
+            }
+            episodeDao.upsertAll(toUpsert)
+            syncShowStatusAfterEpisodeChange(mediaId, now, date.toString())
+        }
+    }
+
+    suspend fun markUpToEpisode(mediaId: Long, seasonNumber: Int, upToEpisode: Int) {
+        setEpisodesWatchedBatch(
+            mediaId = mediaId,
+            seasonNumber = seasonNumber,
+            episodeNumbers = (1..upToEpisode).toList(),
+            watched = true
+        )
+    }
+
+    suspend fun markNextEpisodeWatched(mediaId: Long) {
+        db.withTransaction {
+            val seasons = seasonDao.getForMedia(mediaId).sortedBy { it.seasonNumber }
+            val watchedSet = episodeDao.getForMedia(mediaId)
+                .filter { it.isWatched }
+                .map { it.seasonNumber to it.episodeNumber }
+                .toSet()
+
+            for (season in seasons) {
+                for (ep in 1..season.episodeCount) {
+                    if ((season.seasonNumber to ep) !in watchedSet) {
+                        setEpisodesWatchedBatch(
+                            mediaId = mediaId,
+                            seasonNumber = season.seasonNumber,
+                            episodeNumbers = listOf(ep),
+                            watched = true
+                        )
+                        return@withTransaction
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun syncShowStatusAfterEpisodeChange(mediaId: Long, now: Long, today: String) {
+        val item = mediaDao.getById(mediaId) ?: return
+        if (item.mediaType != MediaType.TV_SHOW) return
+        val seasons = seasonDao.getForMedia(mediaId)
+        val total = seasons.sumOf { it.episodeCount }
+        val watchedSet = episodeDao.getForMedia(mediaId)
+            .filter { it.isWatched }
+            .map { it.seasonNumber to it.episodeNumber }
+            .toSet()
+        val watchedCount = seasons.sumOf { s ->
+            (1..s.episodeCount).count { ep -> (s.seasonNumber to ep) in watchedSet }
+        }
+        val nextStatus = when {
+            total > 0 && watchedCount >= total -> WatchStatus.COMPLETED
+            watchedCount > 0 && item.watchStatus != WatchStatus.DROPPED -> WatchStatus.WATCHING
+            else -> item.watchStatus
+        }
+        mediaDao.update(
+            item.copy(
+                watchStatus = nextStatus,
+                updatedAt = now,
+                completedDate = if (nextStatus == WatchStatus.COMPLETED) item.completedDate ?: today else item.completedDate
+            )
+        )
+    }
+
+    suspend fun addSeason(mediaId: Long, episodeCount: Int, title: String? = null) {
+        db.withTransaction {
+            val existing = seasonDao.getForMedia(mediaId)
+            val nextNum = (existing.maxOfOrNull { it.seasonNumber } ?: 0) + 1
+            seasonDao.insert(
+                SeasonEntity(
+                    mediaId = mediaId,
+                    seasonNumber = nextNum,
+                    title = title?.takeIf { it.isNotBlank() } ?: "第 $nextNum 季",
+                    episodeCount = episodeCount.coerceIn(1, 500)
+                )
+            )
+            mediaDao.getById(mediaId)?.let { item ->
+                val status = if (item.watchStatus == WatchStatus.COMPLETED) WatchStatus.WATCHING else item.watchStatus
+                mediaDao.update(item.copy(watchStatus = status, updatedAt = System.currentTimeMillis()))
+            }
+        }
+    }
+
+    suspend fun updateSeasonEpisodeCount(season: SeasonEntity, newCount: Int) {
+        val clamped = newCount.coerceIn(1, 500)
+        db.withTransaction {
+            seasonDao.update(season.copy(episodeCount = clamped))
+            episodeDao.pruneBeyondEpisodeCount(season.mediaId, season.seasonNumber, clamped)
+            syncShowStatusAfterEpisodeChange(season.mediaId, System.currentTimeMillis(), LocalDate.now().toString())
+        }
+    }
+
+    suspend fun deleteSeason(season: SeasonEntity) {
+        db.withTransaction {
+            episodeDao.deleteForSeason(season.mediaId, season.seasonNumber)
+            seasonDao.deleteById(season.id)
+            syncShowStatusAfterEpisodeChange(season.mediaId, System.currentTimeMillis(), LocalDate.now().toString())
+        }
+    }
+
+    suspend fun addDiaryNote(
+        mediaId: Long,
+        content: String,
+        seasonNumber: Int? = null,
+        episodeNumber: Int? = null,
+        imagePaths: List<String> = emptyList(),
+        date: LocalDate = LocalDate.now()
+    ) {
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            noteDao.insert(
+                DiaryNoteEntity(
+                    mediaId = mediaId,
+                    seasonNumber = seasonNumber,
+                    episodeNumber = episodeNumber,
+                    content = content.trim(),
+                    imagePaths = imagePaths.joinToString("|"),
+                    createdAt = now,
+                    noteDate = date.toString()
+                )
+            )
+            mediaDao.getById(mediaId)?.let {
+                mediaDao.update(it.copy(updatedAt = now))
+            }
+        }
+    }
+
+    suspend fun deleteDiaryNote(noteId: Long) {
+        noteDao.deleteById(noteId)
+    }
+}
