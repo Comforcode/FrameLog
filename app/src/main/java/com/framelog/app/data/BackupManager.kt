@@ -135,7 +135,7 @@ class BackupManager(
 
             db.mediaItemDao().insertAll(restoredItems)
             db.seasonDao().insertAll(payload.seasons)
-            db.episodeProgressDao().insertAll(payload.episodes)
+            db.episodeProgressDao().upsertAll(payload.episodes)
             db.diaryNoteDao().insertAll(restoredNotes)
         }
 
