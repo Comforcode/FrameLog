@@ -63,7 +63,8 @@ data class SeasonEntity(
     val mediaId: Long,
     val seasonNumber: Int,
     val title: String = "第 ${seasonNumber} 季",
-    val episodeCount: Int = 12
+    val episodeCount: Int = 12,
+    val moodTag: String = ""
 )
 
 @Serializable
@@ -90,7 +91,8 @@ data class EpisodeProgressEntity(
     val episodeNumber: Int,
     val isWatched: Boolean = true,
     val watchedAt: Long? = System.currentTimeMillis(),
-    val watchedDate: String? = null
+    val watchedDate: String? = null,
+    val moodTag: String = ""
 )
 
 @Serializable

@@ -83,6 +83,7 @@ fun FilmRollScreen(
     summaries: List<MediaSummary>,
     storageHelper: MediaStorageHelper,
     onOpenMedia: (Long) -> Unit,
+    onSetEpisodeMood: (mediaId: Long, seasonNumber: Int, episodeNumber: Int, moodTag: String) -> Unit,
     onQuickAddNote: (mediaId: Long, content: String, seasonNumber: Int?, episodeNumber: Int?, imagePaths: List<String>) -> Unit,
     onUpdateNote: (note: DiaryNoteEntity, content: String, seasonNumber: Int?, episodeNumber: Int?, imagePaths: List<String>) -> Unit,
     onDeleteNote: (Long) -> Unit,
@@ -262,7 +263,14 @@ fun FilmRollScreen(
             initialNote = null,
             storageHelper = storageHelper,
             onDismiss = { targetSummaryForNote = null },
-            onSave = { content, seasonNum, epNum, images ->
+            onSaveEpisodeMoodOnly = { sNum, epNum, mood ->
+                onSetEpisodeMood(target.item.id, sNum, epNum, mood)
+                targetSummaryForNote = null
+            },
+            onSave = { content, seasonNum, epNum, images, epMood ->
+                if (seasonNum != null && epNum != null && !epMood.isNullOrBlank()) {
+                    onSetEpisodeMood(target.item.id, seasonNum, epNum, epMood)
+                }
                 onQuickAddNote(target.item.id, content, seasonNum, epNum, images)
                 targetSummaryForNote = null
             }
@@ -284,7 +292,10 @@ fun FilmRollScreen(
             initialNote = targetItem.note,
             storageHelper = storageHelper,
             onDismiss = { editingItem = null },
-            onSave = { content, seasonNum, epNum, images ->
+            onSave = { content, seasonNum, epNum, images, epMood ->
+                if (seasonNum != null && epNum != null && !epMood.isNullOrBlank()) {
+                    onSetEpisodeMood(targetItem.note.mediaId, seasonNum, epNum, epMood)
+                }
                 onUpdateNote(targetItem.note, content, seasonNum, epNum, images)
                 editingItem = null
             }

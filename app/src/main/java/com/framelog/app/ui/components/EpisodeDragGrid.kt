@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -22,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,6 +46,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.framelog.app.ui.theme.InkDark
 import com.framelog.app.ui.theme.MonoFont
+import com.framelog.app.ui.theme.VoidBlack
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val GlowStopLime = Color(0xFFD6FF57)
 private val GlowStopGold = Color(0xFFF6D95C)
@@ -62,10 +69,11 @@ private fun episodeGradientColor(colFraction: Float): Color {
 }
 
 /**
- * Glowing circular episode matrix with distinct visual cue for:
- * - Dated watched episodes (bright Lime->Gold->Coral fill + tiny date dot)
- * - Undated "以前看过（不记日期）" watched episodes (soft frosted slate-olive pill with lime rim + check tint,
- *   or highlighted coral when actively highlighted for a specific calendar date!)
+ * Glowing circular episode matrix supporting:
+ * - Single tap -> toggle watched/unwatched
+ * - Double tap on same episode -> open single-episode 3D mood star & note sheet (without altering watched state!)
+ * - Hold & drag (or direct drag) -> batch swipe multi-select
+ * - Colored top-right star jewel indicator when an individual episode has a 3D mood star!
  */
 @Composable
 fun EpisodeDragGrid(
@@ -73,20 +81,25 @@ fun EpisodeDragGrid(
     watchedEpisodes: Set<Int>,
     undatedWatchedEpisodes: Set<Int> = emptySet(),
     highlightedDateEpisodes: Set<Int> = emptySet(),
+    episodeMoods: Map<Int, String> = emptyMap(),
     dateAssignMode: Boolean = false,
     directDragMode: Boolean,
     onBatchSetWatched: (episodes: Set<Int>, watched: Boolean) -> Unit,
+    onEpisodeDoubleTap: ((episodeNumber: Int) -> Unit)? = null,
     modifier: Modifier = Modifier,
     columns: Int = 6
 ) {
     val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
     val latestWatched by rememberUpdatedState(watchedEpisodes)
     val latestHighlighted by rememberUpdatedState(highlightedDateEpisodes)
     val latestDateAssignMode by rememberUpdatedState(dateAssignMode)
     val latestCallback by rememberUpdatedState(onBatchSetWatched)
+    val latestDoubleTap by rememberUpdatedState(onEpisodeDoubleTap)
 
     val cellBoundsInRoot = remember(episodeCount) { mutableStateMapOf<Int, Rect>() }
     var gridOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+    val pendingSingleTapJobs = remember { mutableMapOf<Int, Job>() }
 
     var isDragging by remember { mutableStateOf(false) }
     var dragTargetWatched by remember { mutableStateOf(true) }
@@ -109,6 +122,8 @@ fun EpisodeDragGrid(
 
     fun startDragAt(localPos: Offset) {
         val startEp = findEpisodeAtLocal(localPos) ?: return
+        pendingSingleTapJobs.values.forEach { it.cancel() }
+        pendingSingleTapJobs.clear()
         isDragging = true
         dragStartEp = startEp
         lastHitEp = startEp
@@ -167,9 +182,29 @@ fun EpisodeDragGrid(
                 detectTapGestures(
                     onTap = { localPos ->
                         val ep = findEpisodeAtLocal(localPos) ?: return@detectTapGestures
-                        val target = shouldTurnOn(ep)
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        latestCallback(setOf(ep), target)
+                        val doubleTapHandler = latestDoubleTap
+                        if (doubleTapHandler == null) {
+                            val target = shouldTurnOn(ep)
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            latestCallback(setOf(ep), target)
+                        } else {
+                            val existingJob = pendingSingleTapJobs[ep]
+                            if (existingJob != null && existingJob.isActive) {
+                                // Second tap on the SAME episode circle within 230ms -> Double Tap!
+                                existingJob.cancel()
+                                pendingSingleTapJobs.remove(ep)
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                doubleTapHandler(ep)
+                            } else {
+                                pendingSingleTapJobs[ep] = scope.launch {
+                                    delay(230L)
+                                    pendingSingleTapJobs.remove(ep)
+                                    val target = shouldTurnOn(ep)
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    latestCallback(setOf(ep), target)
+                                }
+                            }
+                        }
                     }
                 )
             }
@@ -211,6 +246,7 @@ fun EpisodeDragGrid(
                     }
                     val isUndated = !inDragSelection && epNum in undatedWatchedEpisodes
                     val isOnTargetDate = epNum in highlightedDateEpisodes
+                    val moodStar = episodeMoods[epNum]?.let { NanoStarStyle.fromMood(it) }
                     val colFrac = if (columns > 1) colIdx.toFloat() / (columns - 1).toFloat() else 0f
 
                     EpisodeCircleCell(
@@ -220,6 +256,7 @@ fun EpisodeDragGrid(
                         isUndated = isUndated,
                         isOnTargetDate = isOnTargetDate,
                         isActivelyDragged = inDragSelection,
+                        moodStar = moodStar,
                         modifier = Modifier
                             .weight(1f)
                             .aspectRatio(1f)
@@ -244,6 +281,7 @@ private fun EpisodeCircleCell(
     isUndated: Boolean,
     isOnTargetDate: Boolean,
     isActivelyDragged: Boolean,
+    moodStar: NanoStarStyle?,
     modifier: Modifier = Modifier
 ) {
     val activeGlow = remember(colFraction) { episodeGradientColor(colFraction) }
@@ -264,53 +302,77 @@ private fun EpisodeCircleCell(
         label = "epText"
     )
 
-    Box(
-        modifier = modifier
-            .drawBehind {
-                if (isWatched && !isUndated) {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                activeGlow.copy(alpha = if (isActivelyDragged) 0.55f else 0.32f),
-                                Color.Transparent
+    Box(modifier = modifier) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    if (isWatched && !isUndated) {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    activeGlow.copy(alpha = if (isActivelyDragged) 0.55f else 0.32f),
+                                    Color.Transparent
+                                ),
+                                center = center,
+                                radius = size.minDimension * 0.78f
                             ),
-                            center = center,
-                            radius = size.minDimension * 0.78f
-                        ),
-                        radius = size.minDimension * 0.78f,
-                        center = center
-                    )
+                            radius = size.minDimension * 0.78f,
+                            center = center
+                        )
+                    }
                 }
-            }
-            .clip(CircleShape)
-            .background(bgColor)
-            .then(
-                when {
-                    isActivelyDragged -> Modifier.border(2.dp, Color.White, CircleShape)
-                    isOnTargetDate -> Modifier.border(2.dp, Color.White, CircleShape)
-                    isWatched && isUndated -> Modifier.border(1.5.dp, UndatedWatchedBorder, CircleShape)
-                    else -> Modifier
-                }
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = episodeNumber.toString(),
-            fontFamily = MonoFont,
-            fontWeight = if (isWatched) FontWeight.Black else FontWeight.SemiBold,
-            fontSize = if (episodeNumber >= 100) 11.sp else 13.sp,
-            color = textColor
-        )
-        // Subtle tiny dot at bottom when watched with a recorded calendar date!
-        if (isWatched && !isUndated) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 4.dp)
-                    .size(3.5.dp)
-                    .clip(CircleShape)
-                    .background(InkDark.copy(alpha = 0.55f))
+                .clip(CircleShape)
+                .background(bgColor)
+                .then(
+                    when {
+                        isActivelyDragged -> Modifier.border(2.dp, Color.White, CircleShape)
+                        isOnTargetDate -> Modifier.border(2.dp, Color.White, CircleShape)
+                        isWatched && isUndated -> Modifier.border(1.5.dp, UndatedWatchedBorder, CircleShape)
+                        else -> Modifier
+                    }
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = episodeNumber.toString(),
+                fontFamily = MonoFont,
+                fontWeight = if (isWatched) FontWeight.Black else FontWeight.SemiBold,
+                fontSize = if (episodeNumber >= 100) 11.sp else 13.sp,
+                color = textColor
             )
+            if (isWatched && !isUndated) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 4.dp)
+                        .size(3.5.dp)
+                        .clip(CircleShape)
+                        .background(InkDark.copy(alpha = 0.55f))
+                )
+            }
+        }
+
+        // Crisp colored star jewel indicator at top-right when this episode has a 3D mood star!
+        if (moodStar != null) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 2.dp, y = (-2).dp)
+                    .size(14.dp)
+                    .clip(CircleShape)
+                    .background(moodStar.accent)
+                    .border(1.5.dp, VoidBlack, CircleShape)
+            ) {
+                Text(
+                    text = "✦",
+                    fontSize = 7.sp,
+                    lineHeight = 8.sp,
+                    fontWeight = FontWeight.Black,
+                    color = InkDark
+                )
+            }
         }
     }
 }

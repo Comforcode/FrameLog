@@ -111,7 +111,8 @@ fun HomeScreen(
             val matchQuery = searchQuery.isBlank() ||
                 s.item.title.contains(searchQuery, ignoreCase = true) ||
                 s.item.tags.contains(searchQuery, ignoreCase = true) ||
-                s.item.moodTag.contains(searchQuery, ignoreCase = true)
+                s.item.moodTag.contains(searchQuery, ignoreCase = true) ||
+                s.findSubMatches(searchQuery).isNotEmpty()
             matchStatus && matchQuery
         }
     }
@@ -484,6 +485,7 @@ fun HomeScreen(
                 items(filtered, key = { it.item.id }) { summary ->
                     DarkShowRowCard(
                         summary = summary,
+                        activeSearchQuery = searchQuery,
                         onClick = { onOpenDetail(summary.item.id) }
                     )
                 }
@@ -542,10 +544,14 @@ private fun StatusFilterRow(
 @Composable
 private fun DarkShowRowCard(
     summary: MediaSummary,
+    activeSearchQuery: String = "",
     onClick: () -> Unit
 ) {
     val item = summary.item
     val starMood = NanoStarStyle.fromMood(item.moodTag)
+    val searchHits = remember(summary, activeSearchQuery) {
+        summary.findSubMatches(activeSearchQuery)
+    }
 
     Row(
         modifier = Modifier
@@ -617,7 +623,10 @@ private fun DarkShowRowCard(
             ) {
                 Text(
                     text = if (item.mediaType == MediaType.TV_SHOW) {
-                        "${summary.progressBadgeText} · 共 ${summary.watchedEpisodes}/${summary.totalEpisodes} 集"
+                        val subCountSuffix = if (summary.subMoodTags.isNotEmpty()) {
+                            " · ${summary.subMoodTags.size}处星标"
+                        } else ""
+                        "${summary.progressBadgeText} · 共 ${summary.watchedEpisodes}/${summary.totalEpisodes} 集$subCountSuffix"
                     } else {
                         listOfNotNull(
                             item.releaseYear?.toString(),
@@ -646,6 +655,31 @@ private fun DarkShowRowCard(
                             fontWeight = FontWeight.Bold,
                             color = AuraGold
                         )
+                    }
+                }
+            }
+
+            if (searchHits.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    searchHits.forEach { hit ->
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(AuraLime.copy(alpha = 0.14f))
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = hit,
+                                fontFamily = MonoFont,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AuraLime
+                            )
+                        }
                     }
                 }
             }

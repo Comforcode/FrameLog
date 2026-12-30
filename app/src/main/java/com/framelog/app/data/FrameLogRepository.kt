@@ -14,6 +14,11 @@ import kotlinx.coroutines.flow.combine
 import java.time.LocalDate
 import java.time.YearMonth
 
+data class SubTagMatch(
+    val code: String, // e.g. "S01" or "S03E09"
+    val label: String // e.g. "神作" or note snippet
+)
+
 data class MediaSummary(
     val item: MediaItemEntity,
     val seasons: List<SeasonEntity>,
@@ -24,7 +29,9 @@ data class MediaSummary(
     val activeSeasonTotal: Int,
     val latestWatchedSeason: Int?,
     val latestWatchedEpisode: Int?,
-    val noteCount: Int
+    val noteCount: Int,
+    val subMoodTags: List<SubTagMatch> = emptyList(),
+    val noteSearchEntries: List<SubTagMatch> = emptyList()
 ) {
     val progressFraction: Float
         get() = when {
@@ -46,18 +53,33 @@ data class MediaSummary(
             seasons.isEmpty() -> "未设季集"
             else -> "S%02d · %d/%d".format(activeSeasonNumber, activeSeasonWatched, activeSeasonTotal)
         }
+
+    fun findSubMatches(query: String): List<String> {
+        val q = query.trim()
+        if (q.isBlank()) return emptyList()
+        val hits = mutableListOf<String>()
+        subMoodTags.forEach { m ->
+            if (m.label.contains(q, ignoreCase = true) || m.code.contains(q, ignoreCase = true)) {
+                hits.add("${m.code} ✦${m.label}")
+            }
+        }
+        noteSearchEntries.forEach { n ->
+            if (n.label.contains(q, ignoreCase = true) || n.code.contains(q, ignoreCase = true)) {
+                val snippet = n.label.take(8)
+                hits.add(if (n.code.isNotBlank()) "${n.code}「$snippet」" else "随笔「$snippet」")
+            }
+        }
+        return hits.distinct().take(4)
+    }
 }
 
 data class MediaDetailData(
     val item: MediaItemEntity,
     val seasons: List<SeasonEntity>,
     val watchedMap: Map<Pair<Int, Int>, EpisodeProgressEntity>,
+    val episodeMoodMap: Map<Pair<Int, Int>, String>,
     val notes: List<DiaryNoteEntity>
 ) {
-    /**
-     * Most recently watched (seasonNumber, episodeNumber) ordered by watchedAt timestamp first,
-     * falling back to highest season & episode number if watchedAt timestamps are equal/null.
-     */
     val latestWatchedPair: Pair<Int, Int>?
         get() = watchedMap.values
             .maxWithOrNull(
@@ -113,6 +135,7 @@ data class WatchStats(
     val weekdayCounts: List<Int>,
     val spectrumSlices: List<SpectrumSlice>,
     val isUsingMoodSpectrum: Boolean,
+    val totalMoodStarCount: Int,
     val completionPercent: Int
 )
 
@@ -131,12 +154,13 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
             noteDao.observeAll()
         ) { items, allSeasons, allEpisodes, allNotes ->
             val seasonsByMedia = allSeasons.groupBy { it.mediaId }
-            val watchedByMedia = allEpisodes.filter { it.isWatched }.groupBy { it.mediaId }
+            val episodesByMedia = allEpisodes.groupBy { it.mediaId }
             val notesByMedia = allNotes.groupBy { it.mediaId }
 
             items.map { item ->
                 val seasons = seasonsByMedia[item.id].orEmpty().sortedBy { it.seasonNumber }
-                val watched = watchedByMedia[item.id].orEmpty()
+                val mediaEpisodes = episodesByMedia[item.id].orEmpty()
+                val watched = mediaEpisodes.filter { it.isWatched }
                 val watchedSet = watched.map { it.seasonNumber to it.episodeNumber }.toSet()
                 val totalEps = seasons.sumOf { it.episodeCount }
                 val validWatchedCount = seasons.sumOf { season ->
@@ -164,6 +188,28 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
                     }
                 } else 0
 
+                val subMoods = buildList {
+                    seasons.filter { it.moodTag.isNotBlank() }.forEach { s ->
+                        add(SubTagMatch("S%02d".format(s.seasonNumber), s.moodTag))
+                    }
+                    mediaEpisodes
+                        .filter { it.moodTag.isNotBlank() }
+                        .sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
+                        .forEach { ep ->
+                            add(SubTagMatch("S%02dE%02d".format(ep.seasonNumber, ep.episodeNumber), ep.moodTag))
+                        }
+                }
+
+                val mediaNotes = notesByMedia[item.id].orEmpty()
+                val noteSearch = mediaNotes.filter { it.content.isNotBlank() }.map { n ->
+                    val code = if (n.seasonNumber != null && n.episodeNumber != null) {
+                        "S%02dE%02d".format(n.seasonNumber, n.episodeNumber)
+                    } else if (n.seasonNumber != null) {
+                        "S%02d".format(n.seasonNumber)
+                    } else ""
+                    SubTagMatch(code, n.content)
+                }
+
                 MediaSummary(
                     item = item,
                     seasons = seasons,
@@ -174,7 +220,9 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
                     activeSeasonTotal = activeSeasonTotal,
                     latestWatchedSeason = latestEp?.seasonNumber,
                     latestWatchedEpisode = latestEp?.episodeNumber,
-                    noteCount = notesByMedia[item.id]?.size ?: 0
+                    noteCount = mediaNotes.size,
+                    subMoodTags = subMoods,
+                    noteSearchEntries = noteSearch
                 )
             }
         }
@@ -194,6 +242,9 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
                     watchedMap = episodes
                         .filter { ep -> ep.isWatched }
                         .associateBy { ep -> ep.seasonNumber to ep.episodeNumber },
+                    episodeMoodMap = episodes
+                        .filter { ep -> ep.moodTag.isNotBlank() }
+                        .associate { ep -> (ep.seasonNumber to ep.episodeNumber) to ep.moodTag },
                     notes = notes
                 )
             }
@@ -335,13 +386,19 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
                 }
             }
 
-            // Build real percentage-normalized SpectrumSlices from the 8 3D mood stars!
-            val moodEntries = items.filter { it.moodTag.isNotBlank() }
-                .groupingBy { it.moodTag }
+            // Aggregate ALL 3 tiers of 3D mood stars: Media-level + Season-level + Episode-level!
+            val allStarTags = buildList {
+                items.forEach { if (it.moodTag.isNotBlank()) add(it.moodTag) }
+                seasons.forEach { if (it.moodTag.isNotBlank()) add(it.moodTag) }
+                episodes.forEach { if (it.moodTag.isNotBlank()) add(it.moodTag) }
+            }
+
+            val moodEntries = allStarTags
+                .groupingBy { it }
                 .eachCount()
                 .entries
                 .sortedByDescending { it.value }
-                .take(5)
+                .take(6)
 
             val hasMoods = moodEntries.isNotEmpty()
             val slices: List<SpectrumSlice> = if (hasMoods) {
@@ -358,7 +415,6 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
                     )
                 }
             } else if (items.isNotEmpty()) {
-                // Fallback to WatchStatus distribution until user picks mood stars
                 val statusPairs = listOf(
                     Triple("在看", items.count { it.watchStatus == WatchStatus.WATCHING }, 0xFFFF9A3C),
                     Triple("已看", items.count { it.watchStatus == WatchStatus.COMPLETED }, 0xFF62D8FF),
@@ -401,6 +457,7 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
                 weekdayCounts = weekBuckets.toList(),
                 spectrumSlices = slices,
                 isUsingMoodSpectrum = hasMoods,
+                totalMoodStarCount = allStarTags.size,
                 completionPercent = completionPct
             )
         }
@@ -499,13 +556,59 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
                     seasonNumber = seasonNumber,
                     episodeNumber = epNum,
                     isWatched = watched,
-                    // Preserve ascending micro-offset so the highest episode in a batch swipe is "most recent"
                     watchedAt = if (watched) now + idx else null,
-                    watchedDate = dateStr
+                    watchedDate = dateStr,
+                    // Always preserve any single-episode 3D mood star!
+                    moodTag = prev?.moodTag ?: ""
                 )
             }
             episodeDao.upsertAll(toUpsert)
             syncShowStatusAfterEpisodeChange(mediaId, now, watchedDate?.toString())
+        }
+    }
+
+    /**
+     * Set or clear a 3D mood star on a specific season (e.g. S01 = "神作", S04 = "踩雷").
+     */
+    suspend fun updateSeasonMood(season: SeasonEntity, moodTag: String) {
+        db.withTransaction {
+            seasonDao.update(season.copy(moodTag = moodTag))
+            mediaDao.getById(season.mediaId)?.let {
+                mediaDao.update(it.copy(updatedAt = System.currentTimeMillis()))
+            }
+        }
+    }
+
+    /**
+     * Set or clear a 3D mood star on an individual episode (e.g. S03E09 = "神作"),
+     * preserving its existing watched state and watchedDate!
+     */
+    suspend fun setEpisodeMood(
+        mediaId: Long,
+        seasonNumber: Int,
+        episodeNumber: Int,
+        moodTag: String
+    ) {
+        db.withTransaction {
+            val existing = episodeDao.getForMedia(mediaId)
+                .firstOrNull { it.seasonNumber == seasonNumber && it.episodeNumber == episodeNumber }
+            val updated = if (existing != null) {
+                existing.copy(moodTag = moodTag)
+            } else {
+                EpisodeProgressEntity(
+                    mediaId = mediaId,
+                    seasonNumber = seasonNumber,
+                    episodeNumber = episodeNumber,
+                    isWatched = false,
+                    watchedAt = null,
+                    watchedDate = null,
+                    moodTag = moodTag
+                )
+            }
+            episodeDao.upsertAll(listOf(updated))
+            mediaDao.getById(mediaId)?.let {
+                mediaDao.update(it.copy(updatedAt = System.currentTimeMillis()))
+            }
         }
     }
 

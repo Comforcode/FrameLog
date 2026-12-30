@@ -86,6 +86,7 @@ private fun FrameLogRoot(app: FrameLogApplication) {
                 SpectrumSlice("治愈", 16, 0xFFC77DFF)
             ),
             isUsingMoodSpectrum = false,
+            totalMoodStarCount = 0,
             completionPercent = 0
         )
     )
@@ -175,6 +176,16 @@ private fun FrameLogRoot(app: FrameLogApplication) {
                     summaries = summaries,
                     storageHelper = app.storageHelper,
                     onOpenMedia = { id -> navController.navigate("detail/$id") },
+                    onSetEpisodeMood = { mediaId, seasonNum, epNum, mood ->
+                        scope.launch {
+                            app.repository.setEpisodeMood(
+                                mediaId = mediaId,
+                                seasonNumber = seasonNum,
+                                episodeNumber = epNum,
+                                moodTag = mood
+                            )
+                        }
+                    },
                     onQuickAddNote = { mediaId, content, seasonNum, epNum, images ->
                         scope.launch {
                             app.repository.addDiaryNote(
@@ -323,6 +334,12 @@ private fun FrameLogRoot(app: FrameLogApplication) {
                     },
                     onUpdateSeasonCount = { season, newCount ->
                         scope.launch { app.repository.updateSeasonEpisodeCount(season, newCount) }
+                    },
+                    onUpdateSeasonMood = { season, mood ->
+                        scope.launch { app.repository.updateSeasonMood(season, mood) }
+                    },
+                    onSetEpisodeMood = { seasonNum, epNum, mood ->
+                        scope.launch { app.repository.setEpisodeMood(mediaId, seasonNum, epNum, mood) }
                     },
                     onDeleteSeason = { season ->
                         scope.launch { app.repository.deleteSeason(season) }

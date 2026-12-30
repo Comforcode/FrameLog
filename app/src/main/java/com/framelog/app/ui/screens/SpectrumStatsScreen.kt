@@ -128,9 +128,9 @@ fun SpectrumStatsScreen(
                         )
                         Text(
                             text = if (stats.isUsingMoodSpectrum) {
-                                "按片单 3D 星标占比实时生长 · 光团大小对应百分比"
+                                "汇集 ${stats.totalMoodStarCount} 颗整剧/单季/单集星标 · 光团大小对应百分比"
                             } else {
-                                "按片单状态分布 · 给作品点亮 3D 星标即可生成专属情绪极光"
+                                "按片单状态分布 · 给整剧/单季/单集点亮星标即可生成情绪极光"
                             },
                             fontSize = 11.sp,
                             color = TextMuted

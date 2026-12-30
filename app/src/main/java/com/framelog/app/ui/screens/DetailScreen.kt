@@ -16,15 +16,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
@@ -91,7 +94,9 @@ import com.framelog.app.data.local.WatchStatus
 import com.framelog.app.ui.components.EpisodeDragGrid
 import com.framelog.app.ui.components.FilmStripGallery
 import com.framelog.app.ui.components.MonoMetricPill
+import com.framelog.app.ui.components.NanoStarBadgeImage
 import com.framelog.app.ui.components.NanoStarMoodGrid
+import com.framelog.app.ui.components.NanoStarStyle
 import com.framelog.app.ui.components.P3RetroBevelButton
 import com.framelog.app.ui.components.RevolverDrumEpisodePicker
 import com.framelog.app.ui.theme.AuraCoral
@@ -134,6 +139,8 @@ fun DetailScreen(
     onConvertSeasonWatchedDate: (seasonNumber: Int, newDate: LocalDate?) -> Unit,
     onAddSeason: (episodeCount: Int) -> Unit,
     onUpdateSeasonCount: (SeasonEntity, Int) -> Unit,
+    onUpdateSeasonMood: (SeasonEntity, String) -> Unit,
+    onSetEpisodeMood: (seasonNumber: Int, episodeNumber: Int, moodTag: String) -> Unit,
     onDeleteSeason: (SeasonEntity) -> Unit,
     onAddNote: (content: String, seasonNumber: Int?, episodeNumber: Int?, imagePaths: List<String>) -> Unit,
     onUpdateNote: (note: DiaryNoteEntity, content: String, seasonNumber: Int?, episodeNumber: Int?, imagePaths: List<String>) -> Unit,
@@ -172,8 +179,10 @@ fun DetailScreen(
 
     var showAddSeasonDialog by remember { mutableStateOf(false) }
     var showEditSeasonDialog by remember { mutableStateOf(false) }
+    var seasonPendingMood by remember { mutableStateOf<SeasonEntity?>(null) }
     var showReviewDialog by remember { mutableStateOf(false) }
     var showAddNoteDialog by remember { mutableStateOf(false) }
+    var doubleTapEpisodeTarget by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var editingNote by remember { mutableStateOf<DiaryNoteEntity?>(null) }
     var notePendingDelete by remember { mutableStateOf<DiaryNoteEntity?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -194,6 +203,11 @@ fun DetailScreen(
     val watchedInCurrentSeason = remember(seasonEntries) { seasonEntries.keys }
     val undatedInCurrentSeason = remember(seasonEntries) {
         seasonEntries.filter { it.value.watchedDate == null }.keys
+    }
+    val moodsInCurrentSeason = remember(detail.episodeMoodMap, selectedSeasonNumber) {
+        detail.episodeMoodMap.entries
+            .filter { it.key.first == selectedSeasonNumber }
+            .associate { it.key.second to it.value }
     }
     val datedInCurrentSeasonCount = watchedInCurrentSeason.size - undatedInCurrentSeason.size
 
@@ -460,13 +474,20 @@ fun DetailScreen(
                     ) {
                         items(seasons, key = { it.id }) { season ->
                             val isSelected = season.seasonNumber == selectedSeasonNumber
-                            Box(
-                                contentAlignment = Alignment.Center,
+                            val seasonStar = NanoStarStyle.fromMood(season.moodTag)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .background(if (isSelected) Color.White else Color.Transparent)
-                                    .clickable { selectedSeasonNumber = season.seasonNumber }
-                                    .padding(horizontal = 18.dp, vertical = 8.dp)
+                                    .clickable {
+                                        if (isSelected) {
+                                            seasonPendingMood = season
+                                        } else {
+                                            selectedSeasonNumber = season.seasonNumber
+                                        }
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 8.dp)
                             ) {
                                 Text(
                                     text = "S${season.seasonNumber}",
@@ -475,6 +496,15 @@ fun DetailScreen(
                                     fontSize = 13.sp,
                                     color = if (isSelected) InkDark else TextSecondary
                                 )
+                                if (seasonStar != null) {
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = "✦",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = if (isSelected) InkDark else seasonStar.accent
+                                    )
+                                }
                             }
                         }
                         item {
@@ -545,9 +575,9 @@ fun DetailScreen(
                     ) {
                         Text(
                             text = when (dateLogMode) {
-                                EpisodeDateLogMode.TODAY -> "当前点选将计入今日观影月历"
-                                EpisodeDateLogMode.UNDATED -> "只算已看进度，不计入任何日期（深灰绿框圆圈）"
-                                EpisodeDateLogMode.CUSTOM_DATE -> "当前点选将补记到 $customLogDate（点上方可换日期）"
+                                EpisodeDateLogMode.TODAY -> "轻点计入今日 · 双击圆圈贴单集星标 · 再点当前季评本季"
+                                EpisodeDateLogMode.UNDATED -> "不计入日期（深灰绿框）· 双击圆圈贴单集星标"
+                                EpisodeDateLogMode.CUSTOM_DATE -> "补记到 $customLogDate · 双击圆圈贴单集星标"
                             },
                             fontSize = 11.sp,
                             color = TextMuted,
@@ -607,6 +637,7 @@ fun DetailScreen(
                             watchedEpisodes = watchedInCurrentSeason,
                             undatedWatchedEpisodes = undatedInCurrentSeason,
                             highlightedDateEpisodes = highlightedTargetEpisodes,
+                            episodeMoods = moodsInCurrentSeason,
                             dateAssignMode = dateLogMode != EpisodeDateLogMode.TODAY,
                             directDragMode = directDragMode,
                             onBatchSetWatched = { eps, watched ->
@@ -616,6 +647,10 @@ fun DetailScreen(
                                     watched,
                                     activeTargetDate
                                 )
+                            },
+                            onEpisodeDoubleTap = { tappedEp ->
+                                doubleTapEpisodeTarget = currentSeason.seasonNumber to tappedEp
+                                showAddNoteDialog = true
                             }
                         )
 
@@ -749,8 +784,12 @@ fun DetailScreen(
         }
 
         items(detail.notes, key = { it.id }) { note ->
+            val epMood = if (note.seasonNumber != null && note.episodeNumber != null) {
+                detail.episodeMoodMap[note.seasonNumber to note.episodeNumber]
+            } else null
             DiaryNoteCard(
                 note = note,
+                episodeMoodTag = epMood,
                 imagePaths = storageHelper.parseImagePaths(note.imagePaths),
                 onImageClick = { fullScreenImagePath = it },
                 onEdit = { editingNote = note },
@@ -938,21 +977,69 @@ fun DetailScreen(
         )
     }
 
-    // Add New Diary Note — defaults directly to most recently watched episode across the entire show!
+    // Season-Level 3D Mood Star Picker (triggered by tapping the active Season capsule!)
+    seasonPendingMood?.let { targetSeason ->
+        val liveSeason = seasons.firstOrNull { it.id == targetSeason.id } ?: targetSeason
+        AlertDialog(
+            onDismissRequest = { seasonPendingMood = null },
+            containerColor = CardDark,
+            title = {
+                Column {
+                    Text("第 ${liveSeason.seasonNumber} 季 · 本季星标", color = TextPrimary)
+                    Text(
+                        text = if (liveSeason.moodTag.isNotBlank()) "当前：✦ ${liveSeason.moodTag}（再点一次可取消）" else "点亮一颗代表这一季观感的 3D 星体",
+                        fontSize = 12.sp,
+                        color = TextSecondary
+                    )
+                }
+            },
+            text = {
+                NanoStarMoodGrid(
+                    selectedMood = liveSeason.moodTag,
+                    onSelectMood = { star ->
+                        val next = if (liveSeason.moodTag == star.moodLabel) "" else star.moodLabel
+                        onUpdateSeasonMood(liveSeason, next)
+                        seasonPendingMood = null
+                    }
+                )
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { seasonPendingMood = null }) { Text("关闭", color = TextSecondary) }
+            }
+        )
+    }
+
+    // Add New Diary Note OR Single-Episode Star Tag (via "写一条想法" or Double-Tapping an episode circle!)
     if (showAddNoteDialog) {
         val latestWatched = detail.latestWatchedPair
+        val targetPair = doubleTapEpisodeTarget ?: latestWatched
         AddNoteDialog(
             isTvShow = item.mediaType == MediaType.TV_SHOW,
             seasons = seasons,
             latestWatchedPair = latestWatched,
-            defaultSeason = latestWatched?.first ?: selectedSeasonNumber,
-            defaultEpisode = latestWatched?.second ?: watchedInCurrentSeason.maxOrNull(),
+            episodeMoodMap = detail.episodeMoodMap,
+            defaultSeason = targetPair?.first ?: selectedSeasonNumber,
+            defaultEpisode = targetPair?.second ?: watchedInCurrentSeason.maxOrNull(),
+            openedViaEpisodeDoubleTap = doubleTapEpisodeTarget != null,
             initialNote = null,
             storageHelper = storageHelper,
-            onDismiss = { showAddNoteDialog = false },
-            onSave = { content, seasonNum, epNum, images ->
+            onDismiss = {
+                showAddNoteDialog = false
+                doubleTapEpisodeTarget = null
+            },
+            onSaveEpisodeMoodOnly = { sNum, epNum, mood ->
+                onSetEpisodeMood(sNum, epNum, mood)
+                showAddNoteDialog = false
+                doubleTapEpisodeTarget = null
+            },
+            onSave = { content, seasonNum, epNum, images, epMood ->
+                if (seasonNum != null && epNum != null && epMood != null) {
+                    onSetEpisodeMood(seasonNum, epNum, epMood)
+                }
                 onAddNote(content, seasonNum, epNum, images)
                 showAddNoteDialog = false
+                doubleTapEpisodeTarget = null
             }
         )
     }
@@ -963,12 +1050,20 @@ fun DetailScreen(
             isTvShow = item.mediaType == MediaType.TV_SHOW,
             seasons = seasons,
             latestWatchedPair = detail.latestWatchedPair,
+            episodeMoodMap = detail.episodeMoodMap,
             defaultSeason = targetNote.seasonNumber ?: selectedSeasonNumber,
             defaultEpisode = targetNote.episodeNumber,
             initialNote = targetNote,
             storageHelper = storageHelper,
             onDismiss = { editingNote = null },
-            onSave = { content, seasonNum, epNum, images ->
+            onSaveEpisodeMoodOnly = { sNum, epNum, mood ->
+                onSetEpisodeMood(sNum, epNum, mood)
+                editingNote = null
+            },
+            onSave = { content, seasonNum, epNum, images, epMood ->
+                if (seasonNum != null && epNum != null && epMood != null) {
+                    onSetEpisodeMood(seasonNum, epNum, epMood)
+                }
                 onUpdateNote(targetNote, content, seasonNum, epNum, images)
                 editingNote = null
             }
@@ -1103,6 +1198,7 @@ private fun FrostedCircleIconButton(
 @Composable
 private fun DiaryNoteCard(
     note: DiaryNoteEntity,
+    episodeMoodTag: String? = null,
     imagePaths: List<String>,
     onImageClick: (String) -> Unit,
     onEdit: () -> Unit,
@@ -1110,6 +1206,7 @@ private fun DiaryNoteCard(
     modifier: Modifier = Modifier
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    val epStar = episodeMoodTag?.let { NanoStarStyle.fromMood(it) }
 
     Column(
         modifier = modifier
@@ -1137,6 +1234,14 @@ private fun DiaryNoteCard(
                     "S%02d".format(note.seasonNumber)
                 }
                 MonoMetricPill(text = epLabel, accent = AuraCoral)
+                if (epStar != null) {
+                    Spacer(Modifier.width(6.dp))
+                    NanoStarBadgeImage(
+                        style = epStar,
+                        cornerRadius = 6.dp,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
             Spacer(Modifier.weight(1f))
 
@@ -1208,12 +1313,21 @@ fun AddNoteDialog(
     isTvShow: Boolean,
     seasons: List<SeasonEntity> = emptyList(),
     latestWatchedPair: Pair<Int, Int>? = null,
+    episodeMoodMap: Map<Pair<Int, Int>, String> = emptyMap(),
     defaultSeason: Int,
     defaultEpisode: Int?,
+    openedViaEpisodeDoubleTap: Boolean = false,
     initialNote: DiaryNoteEntity? = null,
     storageHelper: MediaStorageHelper,
     onDismiss: () -> Unit,
-    onSave: (content: String, seasonNumber: Int?, episodeNumber: Int?, imagePaths: List<String>) -> Unit
+    onSaveEpisodeMoodOnly: ((seasonNumber: Int, episodeNumber: Int, moodTag: String) -> Unit)? = null,
+    onSave: (
+        content: String,
+        seasonNumber: Int?,
+        episodeNumber: Int?,
+        imagePaths: List<String>,
+        episodeMoodTag: String?
+    ) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val isEdit = initialNote != null
@@ -1224,12 +1338,18 @@ fun AddNoteDialog(
             else isTvShow
         )
     }
-    var selectedSeason by remember(initialNote?.id) {
-        mutableIntStateOf(initialNote?.seasonNumber ?: latestWatchedPair?.first ?: defaultSeason)
+    var selectedSeason by remember(initialNote?.id, defaultSeason) {
+        mutableIntStateOf(initialNote?.seasonNumber ?: defaultSeason)
     }
-    var selectedEpisode by remember(initialNote?.id) {
-        mutableIntStateOf(initialNote?.episodeNumber ?: latestWatchedPair?.second ?: defaultEpisode ?: 1)
+    var selectedEpisode by remember(initialNote?.id, defaultEpisode) {
+        mutableIntStateOf(initialNote?.episodeNumber ?: defaultEpisode ?: 1)
     }
+
+    val existingEpMood = episodeMoodMap[selectedSeason to selectedEpisode] ?: ""
+    var selectedEpisodeMood by remember(selectedSeason, selectedEpisode, existingEpMood) {
+        mutableStateOf(existingEpMood)
+    }
+
     val pickedImages = remember(initialNote?.id) {
         mutableStateListOf<String>().apply {
             if (initialNote != null) {
@@ -1250,12 +1370,32 @@ fun AddNoteDialog(
         }
     }
 
+    val hasNotePayload = content.isNotBlank() || pickedImages.isNotEmpty()
+    val hasMoodChangeOnly = !isEdit && isTvShow && linkEpisode &&
+        !hasNotePayload &&
+        onSaveEpisodeMoodOnly != null &&
+        selectedEpisodeMood != existingEpMood
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = CardDark,
-        title = { Text(if (isEdit) "编辑观影碎碎念" else "冲印一条观影碎碎念", color = TextPrimary) },
+        title = {
+            Text(
+                text = when {
+                    isEdit -> "编辑观影碎碎念"
+                    openedViaEpisodeDoubleTap -> "单集星标与随笔"
+                    else -> "冲印观影碎碎念"
+                },
+                color = TextPrimary
+            )
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
                 if (isTvShow) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1288,7 +1428,7 @@ fun AddNoteDialog(
                                     .padding(horizontal = 9.dp, vertical = 5.dp)
                             ) {
                                 Text(
-                                    text = "回到最近 S%02dE%02d".format(latestWatchedPair.first, latestWatchedPair.second),
+                                    text = "跳到最近 S%02dE%02d".format(latestWatchedPair.first, latestWatchedPair.second),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = AuraLime
                                 )
@@ -1307,14 +1447,57 @@ fun AddNoteDialog(
                                 selectedEpisode = e
                             }
                         )
+
+                        // Compact Single-Episode 8-Star Strip (supports star-only without writing text!)
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "本集 3D 星标（选填，不写文字也能单独保存）：",
+                                fontSize = 11.sp,
+                                color = TextSecondary
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(NanoStarStyle.entries) { star ->
+                                    val sel = selectedEpisodeMood == star.moodLabel
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier
+                                            .width(56.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(if (sel) star.accent.copy(alpha = 0.16f) else CardElevated)
+                                            .border(
+                                                width = if (sel) 1.8.dp else 1.dp,
+                                                color = if (sel) star.accent else Color.White.copy(alpha = 0.06f),
+                                                shape = RoundedCornerShape(14.dp)
+                                            )
+                                            .clickable {
+                                                selectedEpisodeMood = if (sel) "" else star.moodLabel
+                                            }
+                                            .padding(vertical = 6.dp, horizontal = 4.dp)
+                                    ) {
+                                        NanoStarBadgeImage(
+                                            style = star,
+                                            cornerRadius = 10.dp,
+                                            modifier = Modifier.size(38.dp)
+                                        )
+                                        Spacer(Modifier.height(3.dp))
+                                        Text(
+                                            text = star.moodLabel,
+                                            fontSize = 10.sp,
+                                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (sel) star.accent else TextSecondary
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
                 OutlinedTextField(
                     value = content,
                     onValueChange = { content = it },
-                    placeholder = { Text("这一集的配乐像深夜霓虹一样迷人...", color = TextMuted) },
-                    minLines = 3,
+                    placeholder = { Text("随手记一句想法（选填，只点上面星星也可直接保存）...", color = TextMuted) },
+                    minLines = 2,
                     maxLines = 5,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = Color.White,
@@ -1341,7 +1524,7 @@ fun AddNoteDialog(
                     Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, tint = AuraLime, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = if (pickedImages.isEmpty()) "贴剧照截图（自动冲印进 35mm 胶片卷）" else "已选 ${pickedImages.size} 张剧照（轻点缩略图可移除）",
+                        text = if (pickedImages.isEmpty()) "贴剧照截图（选填）" else "已选 ${pickedImages.size} 张剧照（轻点缩略图可移除）",
                         style = MaterialTheme.typography.labelMedium,
                         color = TextPrimary
                     )
@@ -1370,20 +1553,31 @@ fun AddNoteDialog(
         },
         confirmButton = {
             Button(
-                enabled = content.isNotBlank() || pickedImages.isNotEmpty(),
+                enabled = hasNotePayload || hasMoodChangeOnly,
                 onClick = {
-                    onSave(
-                        content,
-                        if (isTvShow && linkEpisode) selectedSeason else null,
-                        if (isTvShow && linkEpisode) selectedEpisode else null,
-                        pickedImages.toList()
-                    )
+                    if (hasMoodChangeOnly && onSaveEpisodeMoodOnly != null) {
+                        onSaveEpisodeMoodOnly(selectedSeason, selectedEpisode, selectedEpisodeMood)
+                    } else {
+                        onSave(
+                            content,
+                            if (isTvShow && linkEpisode) selectedSeason else null,
+                            if (isTvShow && linkEpisode) selectedEpisode else null,
+                            pickedImages.toList(),
+                            if (isTvShow && linkEpisode) selectedEpisodeMood else null
+                        )
+                    }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = InkDark)
             ) {
                 Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text(if (isEdit) "保存修改" else "发布")
+                Text(
+                    text = when {
+                        hasMoodChangeOnly -> "保存星标"
+                        isEdit -> "保存修改"
+                        else -> "发布"
+                    }
+                )
             }
         },
         dismissButton = {
