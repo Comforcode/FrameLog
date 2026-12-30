@@ -1,5 +1,8 @@
 package com.framelog.app.ui.screens
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -8,6 +11,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -41,20 +45,23 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.framelog.app.R
 import com.framelog.app.data.EpisodeMoodHighlight
 import com.framelog.app.data.SpectrumSlice
 import com.framelog.app.data.WatchStats
-import com.framelog.app.ui.components.NanoStarBadgeImage
-import com.framelog.app.ui.components.NanoStarStyle
 import com.framelog.app.ui.theme.AuraLime
 import com.framelog.app.ui.theme.CardDark
 import com.framelog.app.ui.theme.CardElevated
@@ -68,18 +75,19 @@ import com.framelog.app.ui.theme.TextSecondary
 import com.framelog.app.ui.theme.VoidBlack
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.sin
 
 private val WeekdayLabels = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
 /**
- * Screen 05 (v1.5.0 Concept B):
+ * Screen 05 (v1.5.1 Concept B):
  * Magnitude-Matched Bento Spectrum Gallery!
  * - Top Hero Card: Full-bleed p2 silky aura gradient + Swiss geometric crosshair reticle for Whole Works (1 work = 1 vote).
  * - Middle Dual Bento Cards:
- *     Left  -> Season Impressions (3D glowing Nano Banana star + rounded capsule bars, 1 season = 1 vote).
- *     Right -> Episode Highlights (p3 cyber-funk pixel-dot matrix spectrum + clickable starred episode chips, 1 episode = 1 vote).
+ *     Left  -> Season Impressions (Nano Banana 3D matte-frosted 4-point star dynamically tinted via 2D radial Gaussian area-calibrated mesh + rounded capsule bars).
+ *     Right -> Episode Highlights (p3 cyber-funk pixel-dot matrix spectrum + clickable starred episode chips).
  * - Bottom Card: p7 Weekly Binge Capsule Pillars & Overall Completion Ring.
  */
 @Composable
@@ -136,7 +144,6 @@ fun SpectrumStatsScreen(
                 SeasonImpressionBentoCard(
                     seasonSlices = stats.seasonSpectrumSlices,
                     seasonStarCount = stats.seasonStarCount,
-                    dominantMood = stats.dominantSeasonMood,
                     pulsePhase = pulsePhase,
                     modifier = Modifier
                         .weight(1f)
@@ -185,7 +192,6 @@ private fun WorksAuraHeroCard(
         label = "primaryWorkPct"
     )
 
-    // Build 4 harmonious p2 corner colors driven by user's real whole-work slices!
     val cPrimary = liftToSilkTone(primary.colorHex)
     val cTopLeft = slices.getOrNull(1)?.let { liftToSilkTone(it.colorHex) } ?: Color(0xFFFF59B8)
     val cTopRight = slices.getOrNull(2)?.let { liftToSilkTone(it.colorHex) } ?: Color(0xFFFFA84C)
@@ -202,14 +208,12 @@ private fun WorksAuraHeroCard(
             .height(252.dp)
             .clip(RoundedCornerShape(28.dp))
             .drawBehind {
-                // Silky bright pastel undercoat so overlapping radial blooms stay luminous with zero muddy gaps
                 drawRect(color = Color(0xFFF3CAE0))
 
                 val maxDim = size.maxDimension
                 val ox = sin(driftPhase) * size.width * 0.05f
                 val oy = cos(driftPhase) * size.height * 0.05f
 
-                // Top-Left Bloom
                 val tlCenter = Offset(size.width * 0.14f + ox, size.height * 0.16f + oy)
                 val tlRadius = maxDim * (0.58f + 0.30f * p1Frac)
                 drawCircle(
@@ -222,7 +226,6 @@ private fun WorksAuraHeroCard(
                     center = tlCenter
                 )
 
-                // Top-Right Bloom
                 val trCenter = Offset(size.width * 0.88f - oy, size.height * 0.18f + ox)
                 val trRadius = maxDim * (0.56f + 0.28f * p2Frac)
                 drawCircle(
@@ -235,7 +238,6 @@ private fun WorksAuraHeroCard(
                     center = trCenter
                 )
 
-                // Bottom-Right Bloom
                 val brCenter = Offset(size.width * 0.86f - ox, size.height * 0.88f - oy)
                 val brRadius = maxDim * (0.60f + 0.28f * p3Frac)
                 drawCircle(
@@ -248,7 +250,6 @@ private fun WorksAuraHeroCard(
                     center = brCenter
                 )
 
-                // Primary Dominant Whole-Work Bloom (sweeps across Bottom-Left to Center proportionally!)
                 val blCenter = Offset(size.width * 0.22f + oy, size.height * 0.84f - ox)
                 val blRadius = maxDim * (0.66f + 0.44f * p0Frac)
                 drawCircle(
@@ -263,7 +264,7 @@ private fun WorksAuraHeroCard(
             }
             .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(28.dp))
     ) {
-        // p2 Swiss Geometric Reticle Overlay (Center Circle + Axis Hairlines + 4 Corner '+' Marks)
+        // p2 Swiss Geometric Reticle Overlay
         Canvas(modifier = Modifier.fillMaxSize()) {
             val cx = size.width * 0.5f
             val cy = size.height * 0.48f
@@ -272,7 +273,6 @@ private fun WorksAuraHeroCard(
             val shadowCol = InkDark.copy(alpha = 0.12f)
             val strokePx = 1.dp.toPx()
 
-            // Subtle contrast ring + crisp white circle
             drawCircle(
                 color = shadowCol,
                 radius = r + 0.8.dp.toPx(),
@@ -286,7 +286,6 @@ private fun WorksAuraHeroCard(
                 style = Stroke(width = strokePx)
             )
 
-            // Horizontal & Vertical extended axis hairlines
             val span = r * 1.48f
             drawLine(
                 color = lineCol,
@@ -301,7 +300,6 @@ private fun WorksAuraHeroCard(
                 strokeWidth = strokePx
             )
 
-            // 4 Swiss '+' registration marks around the reticle corners
             val crossOffset = r * 0.86f
             val arm = 4.5.dp.toPx()
             val corners = listOf(
@@ -316,14 +314,12 @@ private fun WorksAuraHeroCard(
             }
         }
 
-        // Editorial Content Overlay
         Column(
             verticalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 20.dp, vertical = 18.dp)
         ) {
-            // Top Header Row
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
@@ -354,7 +350,6 @@ private fun WorksAuraHeroCard(
                 }
             }
 
-            // Bottom Dominant Metric + Secondary Slice Pills
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     verticalAlignment = Alignment.Bottom,
@@ -420,19 +415,376 @@ private fun WorksAuraHeroCard(
     }
 }
 
+private class SeasonStarBaseAssets(
+    val size: Int,
+    val bodyPixels: IntArray,
+    val specPixels: IntArray,
+    val maskGrid: FloatArray
+)
+
+private class RenderedSeasonStarBitmaps(
+    val starBitmap: ImageBitmap,
+    val glowBitmap: ImageBitmap
+)
+
+private fun loadSeasonStarBaseAssets(context: Context): SeasonStarBaseAssets {
+    val opts = BitmapFactory.Options().apply {
+        inScaled = false
+        inPreferredConfig = Bitmap.Config.ARGB_8888
+    }
+    val rawBody = BitmapFactory.decodeResource(context.resources, R.drawable.star_season_3d_body, opts)
+    val rawSpec = BitmapFactory.decodeResource(context.resources, R.drawable.star_season_3d_spec, opts)
+
+    val sz = 240
+    val bodyBmp = if (rawBody.width == sz && rawBody.height == sz) rawBody
+    else Bitmap.createScaledBitmap(rawBody, sz, sz, true)
+    val specBmp = if (rawSpec.width == sz && rawSpec.height == sz) rawSpec
+    else Bitmap.createScaledBitmap(rawSpec, sz, sz, true)
+
+    val bodyPixels = IntArray(sz * sz)
+    val specPixels = IntArray(sz * sz)
+    bodyBmp.getPixels(bodyPixels, 0, sz, 0, 0, sz, sz)
+    specBmp.getPixels(specPixels, 0, sz, 0, 0, sz, sz)
+
+    val g = 56
+    val smallBody = Bitmap.createScaledBitmap(bodyBmp, g, g, true)
+    val smallPx = IntArray(g * g)
+    smallBody.getPixels(smallPx, 0, g, 0, 0, g, g)
+    val maskGrid = FloatArray(g * g) { i ->
+        ((smallPx[i] ushr 24) and 0xFF) / 255f
+    }
+
+    return SeasonStarBaseAssets(
+        size = sz,
+        bodyPixels = bodyPixels,
+        specPixels = specPixels,
+        maskGrid = maskGrid
+    )
+}
+
+/**
+ * Composites Version A (温润磨砂 3D Star):
+ * - 2D radial Gaussian multi-arm light diffusion calibrated via 12-step multiplicative balancing
+ *   so each selected season tag's integrated surface area inside the star == its exact percentage!
+ * - Modulated by Nano Banana's 3D subsurface shading + screen-blended curved porcelain ridge specular
+ *   + directional color-matched outer ambient glow.
+ */
+private fun buildRenderedSeasonStar(
+    base: SeasonStarBaseAssets,
+    slices: List<SpectrumSlice>
+): RenderedSeasonStarBitmaps {
+    val activeSlices = slices.ifEmpty {
+        listOf(SpectrumSlice("未点亮", 100, 0xFF8EA2BC))
+    }
+
+    val kCount = activeSlices.size
+    val totalPct = activeSlices.sumOf { it.percent }.coerceAtLeast(1).toFloat()
+    val targets = FloatArray(kCount) { i ->
+        (activeSlices[i].percent.toFloat() / totalPct).coerceAtLeast(0.005f)
+    }
+    val sliceR = FloatArray(kCount) { i -> ((activeSlices[i].colorHex shr 16) and 0xFFL).toFloat() }
+    val sliceG = FloatArray(kCount) { i -> ((activeSlices[i].colorHex shr 8) and 0xFFL).toFloat() }
+    val sliceB = FloatArray(kCount) { i -> (activeSlices[i].colorHex and 0xFFL).toFloat() }
+
+    val g = 56
+    val n = g * g
+    val kernels = Array(kCount) { FloatArray(n) }
+    val startAng = (128.0 * PI / 180.0).toFloat()
+    val sigma2 = 2f * 0.43f * 0.43f
+    val rEmit = 0.76f
+    var cumA = 0f
+
+    for (k in 0 until kCount) {
+        val spanA = targets[k] * (2f * PI.toFloat())
+        val a0 = startAng + cumA + spanA * 0.20f
+        val a1 = startAng + cumA + spanA * 0.50f
+        val a2 = startAng + cumA + spanA * 0.80f
+        cumA += spanA
+
+        val ex0 = cos(a0) * rEmit
+        val ey0 = sin(a0) * rEmit
+        val ex1 = cos(a1) * rEmit
+        val ey1 = sin(a1) * rEmit
+        val ex2 = cos(a2) * rEmit
+        val ey2 = sin(a2) * rEmit
+
+        val kArr = kernels[k]
+        var idx = 0
+        val center = (g - 1) * 0.5f
+        val invScale = 1f / (g * 0.42f)
+        for (y in 0 until g) {
+            val ny = (y - center) * invScale
+            for (x in 0 until g) {
+                val nx = (x - center) * invScale
+                val d0 = (nx - ex0) * (nx - ex0) + (ny - ey0) * (ny - ey0)
+                val d1 = (nx - ex1) * (nx - ex1) + (ny - ey1) * (ny - ey1)
+                val d2 = (nx - ex2) * (nx - ex2) + (ny - ey2) * (ny - ey2)
+                kArr[idx++] = (exp(-d0 / sigma2) + exp(-d1 / sigma2) + exp(-d2 / sigma2)) / 3f
+            }
+        }
+    }
+
+    val masses = targets.copyOf()
+    if (kCount > 1) {
+        val actual = FloatArray(kCount)
+        repeat(12) {
+            actual.fill(0f)
+            var validCnt = 0
+            for (idx in 0 until n) {
+                if (base.maskGrid[idx] <= 0.25f) continue
+                validCnt++
+                var denom = 1e-7f
+                for (k in 0 until kCount) denom += masses[k] * kernels[k][idx]
+                for (k in 0 until kCount) actual[k] += (masses[k] * kernels[k][idx]) / denom
+            }
+            if (validCnt > 0) {
+                var mSum = 0f
+                for (k in 0 until kCount) {
+                    val avg = actual[k] / validCnt.toFloat()
+                    val ratio = (targets[k] / avg.coerceAtLeast(1e-5f)).coerceIn(0.25f, 4f)
+                    masses[k] *= ratio
+                    mSum += masses[k]
+                }
+                if (mSum > 0f) {
+                    for (k in 0 until kCount) masses[k] /= mSum
+                }
+            }
+        }
+    }
+
+    val meshPx56 = IntArray(n)
+    val probs = FloatArray(kCount)
+    for (idx in 0 until n) {
+        var denom = 1e-7f
+        for (k in 0 until kCount) {
+            val w = masses[k] * kernels[k][idx]
+            probs[k] = w
+            denom += w
+        }
+        var r = 0f
+        var gr = 0f
+        var b = 0f
+        var maxP = 0f
+        for (k in 0 until kCount) {
+            val p = probs[k] / denom
+            if (p > maxP) maxP = p
+            r += p * sliceR[k]
+            gr += p * sliceG[k]
+            b += p * sliceB[k]
+        }
+        val overlap = (1f - maxP).coerceIn(0f, 0.5f) * 2f
+        val meanL = (r + gr + b) / 3f
+        val satBoost = 1.14f + 0.24f * overlap
+        r = meanL + (r - meanL) * satBoost
+        gr = meanL + (gr - meanL) * satBoost
+        b = meanL + (b - meanL) * satBoost
+
+        r = r * (1f - 0.14f * overlap) + 255f * 0.18f * overlap
+        gr = gr * (1f - 0.14f * overlap) + 240f * 0.18f * overlap
+        b = b * (1f - 0.14f * overlap) + 220f * 0.18f * overlap
+
+        val ri = r.toInt().coerceIn(0, 255)
+        val gi = gr.toInt().coerceIn(0, 255)
+        val bi = b.toInt().coerceIn(0, 255)
+        meshPx56[idx] = (0xFF shl 24) or (ri shl 16) or (gi shl 8) or bi
+    }
+
+    val sz = base.size
+    val mesh56Bmp = Bitmap.createBitmap(meshPx56, g, g, Bitmap.Config.ARGB_8888)
+    val meshSzBmp = Bitmap.createScaledBitmap(mesh56Bmp, sz, sz, true)
+    val meshSzPx = IntArray(sz * sz)
+    meshSzBmp.getPixels(meshSzPx, 0, sz, 0, 0, sz, sz)
+
+    val outStarPx = IntArray(sz * sz)
+    for (i in 0 until (sz * sz)) {
+        val bPx = base.bodyPixels[i]
+        val bodyA = (bPx ushr 24) and 0xFF
+        if (bodyA == 0) continue
+
+        val shade = ((bPx ushr 16) and 0xFF).coerceAtLeast(if (bodyA < 16) 195 else 0)
+        val mPx = meshSzPx[i]
+        val mr = (mPx ushr 16) and 0xFF
+        val mg = (mPx ushr 8) and 0xFF
+        val mb = mPx and 0xFF
+
+        val cr = (mr * shade) / 255
+        val cg = (mg * shade) / 255
+        val cb = (mb * shade) / 255
+
+        val specA = (base.specPixels[i] ushr 24) and 0xFF
+        val invSpec = 255 - specA
+        val lr = (255 - ((255 - cr) * invSpec) / 255).coerceIn(0, 255)
+        val lg = (255 - ((255 - cg) * invSpec) / 255).coerceIn(0, 255)
+        val lb = (255 - ((255 - cb) * invSpec) / 255).coerceIn(0, 255)
+
+        outStarPx[i] = (bodyA shl 24) or (lr shl 16) or (lg shl 8) or lb
+    }
+    val starBmp = Bitmap.createBitmap(outStarPx, sz, sz, Bitmap.Config.ARGB_8888)
+
+    // Build padded directional multi-color outer halo (64x64 star centered inside 88x88 buffer, 3-pass Gaussian approx)
+    val coreSz = 64
+    val pad = 12
+    val glowSz = coreSz + pad * 2
+    val smallStar = Bitmap.createScaledBitmap(starBmp, coreSz, coreSz, true)
+    val smallStarPx = IntArray(coreSz * coreSz)
+    smallStar.getPixels(smallStarPx, 0, coreSz, 0, 0, coreSz, coreSz)
+
+    val glowPx = IntArray(glowSz * glowSz)
+    for (y in 0 until coreSz) {
+        val dstRow = (y + pad) * glowSz + pad
+        val srcRow = y * coreSz
+        for (x in 0 until coreSz) {
+            glowPx[dstRow + x] = smallStarPx[srcRow + x]
+        }
+    }
+    blurPremultipliedRgba(glowPx, glowSz, glowSz, radius = 5)
+    val glowBmp = Bitmap.createBitmap(glowPx, glowSz, glowSz, Bitmap.Config.ARGB_8888)
+
+    return RenderedSeasonStarBitmaps(
+        starBitmap = starBmp.asImageBitmap(),
+        glowBitmap = glowBmp.asImageBitmap()
+    )
+}
+
+private fun blurPremultipliedRgba(px: IntArray, w: Int, h: Int, radius: Int) {
+    val len = w * h
+    val ca = IntArray(len)
+    val cr = IntArray(len)
+    val cg = IntArray(len)
+    val cb = IntArray(len)
+
+    for (i in 0 until len) {
+        val c = px[i]
+        val a = (c ushr 24) and 0xFF
+        ca[i] = a
+        cr[i] = (((c ushr 16) and 0xFF) * a) / 255
+        cg[i] = (((c ushr 8) and 0xFF) * a) / 255
+        cb[i] = ((c and 0xFF) * a) / 255
+    }
+
+    val ta = IntArray(len)
+    val tr = IntArray(len)
+    val tg = IntArray(len)
+    val tb = IntArray(len)
+    val win = radius * 2 + 1
+
+    repeat(3) {
+        // Horizontal pass
+        for (y in 0 until h) {
+            val row = y * w
+            for (x in 0 until w) {
+                var sa = 0
+                var sr = 0
+                var sg = 0
+                var sb = 0
+                for (k in -radius..radius) {
+                    val xx = (x + k).coerceIn(0, w - 1)
+                    val idx = row + xx
+                    sa += ca[idx]
+                    sr += cr[idx]
+                    sg += cg[idx]
+                    sb += cb[idx]
+                }
+                val dst = row + x
+                ta[dst] = sa / win
+                tr[dst] = sr / win
+                tg[dst] = sg / win
+                tb[dst] = sb / win
+            }
+        }
+        // Vertical pass
+        for (x in 0 until w) {
+            for (y in 0 until h) {
+                var sa = 0
+                var sr = 0
+                var sg = 0
+                var sb = 0
+                for (k in -radius..radius) {
+                    val yy = (y + k).coerceIn(0, h - 1)
+                    val idx = yy * w + x
+                    sa += ta[idx]
+                    sr += tr[idx]
+                    sg += tg[idx]
+                    sb += tb[idx]
+                }
+                val dst = y * w + x
+                ca[dst] = sa / win
+                cr[dst] = sr / win
+                cg[dst] = sg / win
+                cb[dst] = sb / win
+            }
+        }
+    }
+
+    for (i in 0 until len) {
+        val a = ca[i].coerceIn(0, 255)
+        if (a <= 0) {
+            px[i] = 0
+        } else {
+            val r = ((cr[i] * 255) / a).coerceIn(0, 255)
+            val g = ((cg[i] * 255) / a).coerceIn(0, 255)
+            val b = ((cb[i] * 255) / a).coerceIn(0, 255)
+            px[i] = (a shl 24) or (r shl 16) or (g shl 8) or b
+        }
+    }
+}
+
+@Composable
+private fun Proportional3DSeasonStar(
+    seasonSlices: List<SpectrumSlice>,
+    seasonStarCount: Int,
+    pulsePhase: Float,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val baseAssets = remember(context) {
+        loadSeasonStarBaseAssets(context)
+    }
+    val rendered = remember(baseAssets, seasonSlices) {
+        buildRenderedSeasonStar(baseAssets, seasonSlices)
+    }
+    val breathScale = 1f + sin(pulsePhase) * 0.030f
+    val bodyAlpha = if (seasonStarCount > 0) 1f else 0.48f
+    val glowAlpha = if (seasonStarCount > 0) 0.52f else 0.20f
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+    ) {
+        Image(
+            bitmap = rendered.glowBitmap,
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .size(134.dp)
+                .graphicsLayer {
+                    scaleX = breathScale
+                    scaleY = breathScale
+                    alpha = glowAlpha
+                }
+        )
+        Image(
+            bitmap = rendered.starBitmap,
+            contentDescription = "单季印象星体",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .size(98.dp)
+                .graphicsLayer {
+                    scaleX = breathScale
+                    scaleY = breathScale
+                    alpha = bodyAlpha
+                }
+        )
+    }
+}
+
 @Composable
 private fun SeasonImpressionBentoCard(
     seasonSlices: List<SpectrumSlice>,
     seasonStarCount: Int,
-    dominantMood: String,
     pulsePhase: Float,
     modifier: Modifier = Modifier
 ) {
-    val starStyle = remember(dominantMood) {
-        NanoStarStyle.fromMood(dominantMood) ?: NanoStarStyle.FROSTED
-    }
-    val breathScale = 1f + sin(pulsePhase) * 0.04f
-
     Column(
         verticalArrangement = Arrangement.SpaceBetween,
         modifier = modifier
@@ -450,42 +802,15 @@ private fun SeasonImpressionBentoCard(
             overflow = TextOverflow.Ellipsis
         )
 
-        // Floating 3D Nano Banana Star with radial aura halo
-        Box(
-            contentAlignment = Alignment.Center,
+        Proportional3DSeasonStar(
+            seasonSlices = seasonSlices,
+            seasonStarCount = seasonStarCount,
+            pulsePhase = pulsePhase,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .drawBehind {
-                    val glowAlpha = if (seasonStarCount > 0) 0.24f else 0.10f
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                starStyle.accent.copy(alpha = glowAlpha),
-                                Color.Transparent
-                            ),
-                            center = center,
-                            radius = size.minDimension * 0.56f
-                        ),
-                        radius = size.minDimension * 0.56f,
-                        center = center
-                    )
-                }
-        ) {
-            NanoStarBadgeImage(
-                style = starStyle,
-                cornerRadius = 20.dp,
-                modifier = Modifier
-                    .size(78.dp)
-                    .graphicsLayer {
-                        scaleX = breathScale
-                        scaleY = breathScale
-                        alpha = if (seasonStarCount > 0) 1f else 0.52f
-                    }
-            )
-        }
+        )
 
-        // Rounded Capsule Progress Bars (matching Nano Banana Screen 02 bottom-left!)
         if (seasonSlices.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 seasonSlices.take(3).forEach { slice ->
@@ -602,7 +927,6 @@ private fun EpisodeHighlightBentoCard(
             overflow = TextOverflow.Ellipsis
         )
 
-        // p3 Cyber-Funk Pixel-Dot Spectrum Matrix + Floating Starred Episode Chips
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -616,7 +940,6 @@ private fun EpisodeHighlightBentoCard(
                 val stepY = size.height / rows.toFloat()
                 val dotR = (minOf(stepX, stepY) * 0.27f).coerceIn(1.5.dp.toPx(), 2.6.dp.toPx())
 
-                // Build cumulative color stops [0..1] from real episode percentage shares
                 val totalPct = matrixSlices.sumOf { it.percent }.coerceAtLeast(1)
                 var acc = 0f
                 val thresholds = matrixSlices.map { s ->
@@ -631,13 +954,11 @@ private fun EpisodeHighlightBentoCard(
                     for (c in 0 until cols) {
                         val nx = (c + 0.5f) / cols.toFloat()
 
-                        // Soft radial vignette so outer pixel dots melt into #09090B obsidian
                         val dx = (nx - 0.5f) * 2f
                         val dy = (ny - 0.5f) * 2f
                         val dist = hypot(dx, dy)
                         val vignette = (1.18f - dist * 0.78f).coerceIn(0.08f, 1f)
 
-                        // Map diagonal position to episode mood color share
                         val diag = (nx * 0.62f + ny * 0.38f).coerceIn(0f, 1f)
                         val dotColor = thresholds.firstOrNull { diag <= it.first }?.second
                             ?: thresholds.last().second
@@ -693,7 +1014,6 @@ private fun EpisodeHighlightBentoCard(
             }
         }
 
-        // Compact bottom percentage readout for Episode tier
         if (episodeSlices.isNotEmpty()) {
             val summaryText = episodeSlices.take(2).joinToString(" · ") { "${it.percent}% ${it.label}" }
             Text(
