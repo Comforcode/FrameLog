@@ -54,39 +54,37 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.framelog.app.R
 import com.framelog.app.ui.theme.AuraCoral
-import com.framelog.app.ui.theme.AuraCyan
-import com.framelog.app.ui.theme.AuraGold
 import com.framelog.app.ui.theme.AuraLime
-import com.framelog.app.ui.theme.AuraPink
 import com.framelog.app.ui.theme.AuraViolet
-import com.framelog.app.ui.theme.BentoLilac
 import com.framelog.app.ui.theme.BentoMint
 import com.framelog.app.ui.theme.BorderSubtle
 import com.framelog.app.ui.theme.CardDark
-import com.framelog.app.ui.theme.CardElevated
 import com.framelog.app.ui.theme.InkDark
 import com.framelog.app.ui.theme.MonoFont
 import com.framelog.app.ui.theme.StarAssetBg
-import com.framelog.app.ui.theme.SurfaceDark
 import com.framelog.app.ui.theme.TextPrimary
 import com.framelog.app.ui.theme.TextSecondary
-import com.framelog.app.ui.theme.VoidBlack
 import com.framelog.app.ui.theme.accentForIndex
 import java.io.File
 
 /**
- * The 4 genuine Nano Banana 3D Star renders (inspired by p5 affinity @电波苏打).
+ * Complete 8-star Nano Banana 3D sculpture set (4 positive/cozy + 4 intense/negative).
  */
 enum class NanoStarStyle(
     val moodLabel: String,
     val englishName: String,
     @DrawableRes val resId: Int,
-    val accent: Color
+    val accent: Color,
+    val colorHex: Long
 ) {
-    FROSTED("神作", "Frosted Membrane", R.drawable.star_frosted, AuraCyan),
-    SUNSET("上头", "Sunset Neon", R.drawable.star_sunset, AuraCoral),
-    AURORA("治愈", "Aurora Edge", R.drawable.star_aurora, BentoLilac),
-    QUICKSAND("下饭", "Quicksand Glow", R.drawable.star_quicksand, AuraGold);
+    FROSTED("神作", "Frosted", R.drawable.star_frosted, Color(0xFF62D8FF), 0xFF62D8FF),
+    SUNSET("上头", "Sunset", R.drawable.star_sunset, Color(0xFFFF9A3C), 0xFFFF9A3C),
+    AURORA("治愈", "Aurora", R.drawable.star_aurora, Color(0xFFC77DFF), 0xFFC77DFF),
+    QUICKSAND("下饭", "Quicksand", R.drawable.star_quicksand, Color(0xFFFFD166), 0xFFFFD166),
+    CATHODE("烧脑", "Cathode", R.drawable.star_cathode, Color(0xFF5AFF6C), 0xFF5AFF6C),
+    TEAR("催泪", "DeepTear", R.drawable.star_tear, Color(0xFF5B8CFF), 0xFF5B8CFF),
+    TITANIUM("无聊", "Titanium", R.drawable.star_titanium, Color(0xFF969CB2), 0xFF969CB2),
+    CRIMSON("踩雷", "Crimson", R.drawable.star_crimson, Color(0xFFFF483B), 0xFFFF483B);
 
     companion object {
         fun fromIndex(index: Int): NanoStarStyle =
@@ -111,6 +109,68 @@ fun NanoStarBadgeImage(
             .clip(RoundedCornerShape(cornerRadius))
             .background(StarAssetBg)
     )
+}
+
+/**
+ * 2x4 Grid of all 8 Nano Banana 3D mood stars (used in DetailScreen, AddEditMediaScreen & Settings).
+ */
+@Composable
+fun NanoStarMoodGrid(
+    selectedMood: String,
+    onSelectMood: (NanoStarStyle) -> Unit,
+    modifier: Modifier = Modifier,
+    useEnglishLabel: Boolean = false,
+    selectedIndex: Int? = null
+) {
+    val rows = NanoStarStyle.entries.chunked(4)
+    Column(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        rows.forEachIndexed { rowIdx, rowStars ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                rowStars.forEachIndexed { colIdx, star ->
+                    val flatIdx = rowIdx * 4 + colIdx
+                    val isSelected = if (selectedIndex != null) {
+                        selectedIndex == flatIdx
+                    } else {
+                        selectedMood == star.moodLabel
+                    }
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(CardDark)
+                            .border(
+                                width = if (isSelected) 2.dp else 1.dp,
+                                color = if (isSelected) star.accent else Color.White.copy(alpha = 0.07f),
+                                shape = RoundedCornerShape(20.dp)
+                            )
+                            .clickable { onSelectMood(star) }
+                            .padding(vertical = 8.dp, horizontal = 4.dp)
+                    ) {
+                        NanoStarBadgeImage(
+                            style = star,
+                            cornerRadius = 13.dp,
+                            modifier = Modifier.size(52.dp)
+                        )
+                        Spacer(Modifier.height(5.dp))
+                        Text(
+                            text = if (useEnglishLabel) star.moodLabel else star.moodLabel,
+                            fontSize = 11.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSelected) star.accent else TextSecondary,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -176,9 +236,6 @@ fun PosterImage(
     }
 }
 
-/**
- * p2 Vibrant Multi-Corner Aura Mesh Card (matches Nano Banana Board 1 Home Hero Card!).
- */
 @Composable
 fun P2AuraHeroContainer(
     modifier: Modifier = Modifier,
@@ -190,9 +247,7 @@ fun P2AuraHeroContainer(
         modifier = modifier
             .clip(shape)
             .drawBehind {
-                // Base deep warm plum
                 drawRect(color = Color(0xFF2B1838))
-                // Top-left hot magenta-pink bloom
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(Color(0xFFFF49B8), Color.Transparent),
@@ -202,7 +257,6 @@ fun P2AuraHeroContainer(
                     radius = size.width * 0.72f,
                     center = Offset(size.width * 0.16f, size.height * 0.15f)
                 )
-                // Top-right luminous lime-yellow bloom
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(Color(0xFFD8FF56), Color.Transparent),
@@ -212,7 +266,6 @@ fun P2AuraHeroContainer(
                     radius = size.width * 0.65f,
                     center = Offset(size.width * 0.88f, size.height * 0.18f)
                 )
-                // Bottom-left warm tangerine-amber bloom
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(Color(0xFFFF833A), Color.Transparent),
@@ -222,7 +275,6 @@ fun P2AuraHeroContainer(
                     radius = size.width * 0.68f,
                     center = Offset(size.width * 0.22f, size.height * 0.92f)
                 )
-                // Bottom-right electric cobalt-violet bloom
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(Color(0xFF4C6FFF), Color.Transparent),
@@ -237,9 +289,6 @@ fun P2AuraHeroContainer(
     )
 }
 
-/**
- * p3 Cyber-Funk Halftone-Dithered Rainbow Banner (matches Board 2 Screen 06 "NEW ENTRY · 添加剧集"!).
- */
 @Composable
 fun P3DitherHeaderBanner(
     title: String,
@@ -261,7 +310,6 @@ fun P3DitherHeaderBanner(
                         )
                     )
                 )
-                // Halftone dither matrix overlay
                 val step = 6.dp.toPx()
                 val dotR = 0.9.dp.toPx()
                 var y = step / 2f
@@ -280,7 +328,6 @@ fun P3DitherHeaderBanner(
             }
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
-        // Pixel-bordered close button at top-right
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -309,9 +356,6 @@ fun P3DitherHeaderBanner(
     }
 }
 
-/**
- * p3 Retro 90s Bevelled Button with Halftone Dither Glow (matches Board 1 Screen 03 "写一条想法"!).
- */
 @Composable
 fun P3RetroBevelButton(
     text: String,
@@ -322,7 +366,6 @@ fun P3RetroBevelButton(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .drawBehind {
-                // Soft white halftone dither halo around the retro button
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(Color.White.copy(alpha = 0.24f), Color.Transparent),
@@ -341,10 +384,8 @@ fun P3RetroBevelButton(
                 .background(Color(0xFFE6E7EE))
                 .drawBehind {
                     val stroke = 2.5.dp.toPx()
-                    // Top & Left white bevel highlight
                     drawRect(Color.White, Offset.Zero, Size(size.width, stroke))
                     drawRect(Color.White, Offset.Zero, Size(stroke, size.height))
-                    // Bottom & Right dark slate shadow
                     drawRect(Color(0xFF5A5B6B), Offset(0f, size.height - stroke), Size(size.width, stroke))
                     drawRect(Color(0xFF5A5B6B), Offset(size.width - stroke, 0f), Size(stroke, size.height))
                 }
@@ -362,9 +403,6 @@ fun P3RetroBevelButton(
     }
 }
 
-/**
- * Horizontal 35mm Film Strip gallery (for inline stills inside DetailScreen).
- */
 @Composable
 fun FilmStripGallery(
     imagePaths: List<String>,
@@ -442,9 +480,6 @@ enum class MainTab(val route: String, val label: String, val icon: ImageVector) 
     FILM_ROLL("filmroll", "胶片", Icons.Rounded.CameraRoll)
 }
 
-/**
- * Sleek translucent floating pill dock + luminous add button (Nano Banana Board 1!).
- */
 @Composable
 fun FloatingPillBottomBar(
     currentRoute: String,

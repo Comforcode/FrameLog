@@ -68,8 +68,7 @@ import com.framelog.app.data.TmdbSearchResult
 import com.framelog.app.data.local.MediaItemEntity
 import com.framelog.app.data.local.MediaType
 import com.framelog.app.data.local.WatchStatus
-import com.framelog.app.ui.components.NanoStarBadgeImage
-import com.framelog.app.ui.components.NanoStarStyle
+import com.framelog.app.ui.components.NanoStarMoodGrid
 import com.framelog.app.ui.components.P3DitherHeaderBanner
 import com.framelog.app.ui.components.PosterImage
 import com.framelog.app.ui.theme.AuraCoral
@@ -542,47 +541,16 @@ fun AddEditMediaScreen(
             }
         }
 
-        // 6. 3D Nano Banana Mood Star Sticker Picker (Board 2 Right Phone!)
+        // 6. 3D Nano Banana 8-Star Mood Sticker Picker (4 Positive + 4 Intense/Negative!)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("3D 电波星标贴纸：", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    NanoStarStyle.entries.forEach { star ->
-                        val selected = moodTag == star.moodLabel
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(CardDark)
-                                .border(
-                                    width = if (selected) 2.dp else 1.dp,
-                                    color = if (selected) star.accent else BorderSubtle,
-                                    shape = RoundedCornerShape(18.dp)
-                                )
-                                .clickable {
-                                    moodTag = if (selected) "" else star.moodLabel
-                                }
-                                .padding(vertical = 8.dp, horizontal = 4.dp)
-                        ) {
-                            NanoStarBadgeImage(
-                                style = star,
-                                cornerRadius = 14.dp,
-                                modifier = Modifier.size(54.dp)
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = star.moodLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) star.accent else TextSecondary
-                            )
-                        }
+                Text("3D 电波星标贴纸（正面 / 高能 / 避雷）：", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+                NanoStarMoodGrid(
+                    selectedMood = moodTag,
+                    onSelectMood = { star ->
+                        moodTag = if (moodTag == star.moodLabel) "" else star.moodLabel
                     }
-                }
+                )
             }
         }
 

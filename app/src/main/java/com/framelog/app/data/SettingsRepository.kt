@@ -16,7 +16,7 @@ data class UserSettings(
     val githubRepo: String = BuildConfig.DEFAULT_GITHUB_REPO,
     val tmdbApiKey: String = "",
     val isPosterGridMode: Boolean = false,
-    val mascotStarIndex: Int = 3 // Default to Sunset Neon on Home top-right (Board 1!), tap to cycle all 4
+    val mascotStarIndex: Int = 1 // Default Sunset Neon, cycles across all 8 3D stars
 )
 
 class SettingsRepository(private val context: Context) {
@@ -34,7 +34,7 @@ class SettingsRepository(private val context: Context) {
             githubRepo = if (savedRepo.isNullOrBlank()) BuildConfig.DEFAULT_GITHUB_REPO else savedRepo,
             tmdbApiKey = prefs[Keys.TMDB_API_KEY] ?: "",
             isPosterGridMode = prefs[Keys.POSTER_GRID_MODE] ?: false,
-            mascotStarIndex = (prefs[Keys.MASCOT_STAR_INDEX] ?: 3) % 4
+            mascotStarIndex = (prefs[Keys.MASCOT_STAR_INDEX] ?: 1) % 8
         )
     }
 
@@ -58,14 +58,14 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun cycleMascotStar() {
         context.dataStore.edit { prefs ->
-            val current = prefs[Keys.MASCOT_STAR_INDEX] ?: 3
-            prefs[Keys.MASCOT_STAR_INDEX] = (current + 1) % 4
+            val current = prefs[Keys.MASCOT_STAR_INDEX] ?: 1
+            prefs[Keys.MASCOT_STAR_INDEX] = (current + 1) % 8
         }
     }
 
     suspend fun setMascotStar(index: Int) {
         context.dataStore.edit { prefs ->
-            prefs[Keys.MASCOT_STAR_INDEX] = (index and 0x7FFFFFFF) % 4
+            prefs[Keys.MASCOT_STAR_INDEX] = (index and 0x7FFFFFFF) % 8
         }
     }
 }

@@ -250,10 +250,15 @@ fun FilmRollScreen(
     }
 
     targetSummaryForNote?.let { target ->
+        val latestPair = if (target.latestWatchedSeason != null && target.latestWatchedEpisode != null) {
+            target.latestWatchedSeason to target.latestWatchedEpisode
+        } else null
         AddNoteDialog(
             isTvShow = target.item.mediaType == MediaType.TV_SHOW,
-            defaultSeason = target.activeSeasonNumber,
-            defaultEpisode = target.activeSeasonWatched.takeIf { it > 0 },
+            seasons = target.seasons,
+            latestWatchedPair = latestPair,
+            defaultSeason = latestPair?.first ?: target.activeSeasonNumber,
+            defaultEpisode = latestPair?.second ?: target.activeSeasonWatched.takeIf { it > 0 },
             initialNote = null,
             storageHelper = storageHelper,
             onDismiss = { targetSummaryForNote = null },
@@ -267,8 +272,13 @@ fun FilmRollScreen(
     // Edit existing note from FilmRoll
     editingItem?.let { targetItem ->
         val matchedSummary = summaries.firstOrNull { it.item.id == targetItem.note.mediaId }
+        val latestPair = if (matchedSummary?.latestWatchedSeason != null && matchedSummary.latestWatchedEpisode != null) {
+            matchedSummary.latestWatchedSeason to matchedSummary.latestWatchedEpisode
+        } else null
         AddNoteDialog(
             isTvShow = matchedSummary?.item?.mediaType != MediaType.MOVIE,
+            seasons = matchedSummary?.seasons.orEmpty(),
+            latestWatchedPair = latestPair,
             defaultSeason = targetItem.note.seasonNumber ?: 1,
             defaultEpisode = targetItem.note.episodeNumber,
             initialNote = targetItem.note,

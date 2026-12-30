@@ -58,7 +58,7 @@ import com.framelog.app.data.GitHubUpdater
 import com.framelog.app.data.ReleaseUpdateInfo
 import com.framelog.app.data.UserSettings
 import com.framelog.app.ui.components.MonoMetricPill
-import com.framelog.app.ui.components.NanoStarBadgeImage
+import com.framelog.app.ui.components.NanoStarMoodGrid
 import com.framelog.app.ui.components.NanoStarStyle
 import com.framelog.app.ui.theme.AuraCoral
 import com.framelog.app.ui.theme.AuraLime
@@ -145,47 +145,19 @@ fun SettingsScreen(
             }
         }
 
-        // 4 Nano Banana 3D Mascot Star Switcher!
+        // 8 Nano Banana 3D Mascot Star Switcher!
         item {
             SettingsCard(
-                title = "首页 3D 电波星体吉祥物",
-                subtitle = "点击切换首页右上角常驻的 3D 发光星体（在首页直接轻点星体也能随时切换）"
+                title = "首页 3D 电波星体吉祥物（8 款全收录）",
+                subtitle = "点击切换首页右上角常驻的 3D 发光星体（在首页直接轻点星体也能轮流切换全部 8 款）"
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    NanoStarStyle.entries.forEachIndexed { idx, star ->
-                        val selected = settings.mascotStarIndex == idx
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(SurfaceDark)
-                                .border(
-                                    width = if (selected) 2.dp else 1.dp,
-                                    color = if (selected) star.accent else BorderSubtle,
-                                    shape = RoundedCornerShape(18.dp)
-                                )
-                                .clickable { onSelectMascotStar(idx) }
-                                .padding(vertical = 8.dp, horizontal = 4.dp)
-                        ) {
-                            NanoStarBadgeImage(
-                                style = star,
-                                cornerRadius = 12.dp,
-                                modifier = Modifier.size(52.dp)
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = star.englishName.substringBefore(" "),
-                                fontSize = 10.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                color = if (selected) star.accent else TextSecondary
-                            )
-                        }
+                NanoStarMoodGrid(
+                    selectedMood = "",
+                    selectedIndex = settings.mascotStarIndex,
+                    onSelectMood = { star ->
+                        onSelectMascotStar(NanoStarStyle.entries.indexOf(star))
                     }
-                }
+                )
             }
         }
 

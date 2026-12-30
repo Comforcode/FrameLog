@@ -91,9 +91,9 @@ import com.framelog.app.data.local.WatchStatus
 import com.framelog.app.ui.components.EpisodeDragGrid
 import com.framelog.app.ui.components.FilmStripGallery
 import com.framelog.app.ui.components.MonoMetricPill
-import com.framelog.app.ui.components.NanoStarBadgeImage
-import com.framelog.app.ui.components.NanoStarStyle
+import com.framelog.app.ui.components.NanoStarMoodGrid
 import com.framelog.app.ui.components.P3RetroBevelButton
+import com.framelog.app.ui.components.RevolverDrumEpisodePicker
 import com.framelog.app.ui.theme.AuraCoral
 import com.framelog.app.ui.theme.AuraCyan
 import com.framelog.app.ui.theme.AuraGold
@@ -694,49 +694,17 @@ fun DetailScreen(
             }
         }
 
-        // 3. 3D Glowing Nano Banana Star Mood Cards Row
+        // 3. 3D Glowing Nano Banana 8-Star Mood Grid (4 Positive + 4 Intense/Negative!)
         item {
             Spacer(Modifier.height(14.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                NanoStarStyle.entries.forEach { star ->
-                    val selected = item.moodTag == star.moodLabel
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(CardDark)
-                            .border(
-                                width = if (selected) 2.dp else 1.dp,
-                                color = if (selected) star.accent else Color.White.copy(alpha = 0.07f),
-                                shape = RoundedCornerShape(22.dp)
-                            )
-                            .clickable {
-                                val nextMood = if (selected) "" else star.moodLabel
-                                onUpdateMedia(item.copy(moodTag = nextMood), false)
-                            }
-                            .padding(vertical = 10.dp, horizontal = 4.dp)
-                    ) {
-                        NanoStarBadgeImage(
-                            style = star,
-                            cornerRadius = 14.dp,
-                            modifier = Modifier.size(56.dp)
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = star.moodLabel,
-                            fontSize = 12.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) star.accent else TextSecondary
-                        )
-                    }
-                }
-            }
+            NanoStarMoodGrid(
+                selectedMood = item.moodTag,
+                onSelectMood = { star ->
+                    val nextMood = if (item.moodTag == star.moodLabel) "" else star.moodLabel
+                    onUpdateMedia(item.copy(moodTag = nextMood), false)
+                },
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
         }
 
         // 4. Overall Review Card
@@ -970,12 +938,15 @@ fun DetailScreen(
         )
     }
 
-    // Add New Diary Note
+    // Add New Diary Note — defaults directly to most recently watched episode across the entire show!
     if (showAddNoteDialog) {
+        val latestWatched = detail.latestWatchedPair
         AddNoteDialog(
             isTvShow = item.mediaType == MediaType.TV_SHOW,
-            defaultSeason = selectedSeasonNumber,
-            defaultEpisode = watchedInCurrentSeason.maxOrNull(),
+            seasons = seasons,
+            latestWatchedPair = latestWatched,
+            defaultSeason = latestWatched?.first ?: selectedSeasonNumber,
+            defaultEpisode = latestWatched?.second ?: watchedInCurrentSeason.maxOrNull(),
             initialNote = null,
             storageHelper = storageHelper,
             onDismiss = { showAddNoteDialog = false },
@@ -990,6 +961,8 @@ fun DetailScreen(
     editingNote?.let { targetNote ->
         AddNoteDialog(
             isTvShow = item.mediaType == MediaType.TV_SHOW,
+            seasons = seasons,
+            latestWatchedPair = detail.latestWatchedPair,
             defaultSeason = targetNote.seasonNumber ?: selectedSeasonNumber,
             defaultEpisode = targetNote.episodeNumber,
             initialNote = targetNote,
@@ -1233,6 +1206,8 @@ private fun DiaryNoteCard(
 @Composable
 fun AddNoteDialog(
     isTvShow: Boolean,
+    seasons: List<SeasonEntity> = emptyList(),
+    latestWatchedPair: Pair<Int, Int>? = null,
     defaultSeason: Int,
     defaultEpisode: Int?,
     initialNote: DiaryNoteEntity? = null,
@@ -1246,14 +1221,14 @@ fun AddNoteDialog(
     var linkEpisode by remember(initialNote?.id) {
         mutableStateOf(
             if (isEdit) initialNote?.seasonNumber != null
-            else (isTvShow && defaultEpisode != null)
+            else isTvShow
         )
     }
-    var seasonText by remember(initialNote?.id) {
-        mutableStateOf((initialNote?.seasonNumber ?: defaultSeason).toString())
+    var selectedSeason by remember(initialNote?.id) {
+        mutableIntStateOf(initialNote?.seasonNumber ?: latestWatchedPair?.first ?: defaultSeason)
     }
-    var episodeText by remember(initialNote?.id) {
-        mutableStateOf((initialNote?.episodeNumber ?: defaultEpisode ?: 1).toString())
+    var selectedEpisode by remember(initialNote?.id) {
+        mutableIntStateOf(initialNote?.episodeNumber ?: latestWatchedPair?.second ?: defaultEpisode ?: 1)
     }
     val pickedImages = remember(initialNote?.id) {
         mutableStateListOf<String>().apply {
@@ -1291,32 +1266,47 @@ fun AddNoteDialog(
                                 .clip(CircleShape)
                                 .background(if (linkEpisode) AuraCoral else CardElevated)
                                 .clickable { linkEpisode = !linkEpisode }
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                .padding(horizontal = 11.dp, vertical = 5.dp)
                         ) {
                             Text(
-                                text = if (linkEpisode) "关联集数 ✓" else "+ 关联集数",
+                                text = if (linkEpisode) "关联具体集数 ✓" else "+ 关联到具体集数",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (linkEpisode) InkDark else TextSecondary
                             )
                         }
-                        if (linkEpisode) {
-                            OutlinedTextField(
-                                value = seasonText,
-                                onValueChange = { seasonText = it.filter(Char::isDigit) },
-                                label = { Text("季") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier.width(64.dp)
-                            )
-                            OutlinedTextField(
-                                value = episodeText,
-                                onValueChange = { episodeText = it.filter(Char::isDigit) },
-                                label = { Text("集") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier.width(72.dp)
-                            )
+                        if (linkEpisode && latestWatchedPair != null &&
+                            (selectedSeason != latestWatchedPair.first || selectedEpisode != latestWatchedPair.second)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(CardElevated)
+                                    .clickable {
+                                        selectedSeason = latestWatchedPair.first
+                                        selectedEpisode = latestWatchedPair.second
+                                    }
+                                    .padding(horizontal = 9.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    text = "回到最近 S%02dE%02d".format(latestWatchedPair.first, latestWatchedPair.second),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = AuraLime
+                                )
+                            }
                         }
+                    }
+
+                    if (linkEpisode) {
+                        RevolverDrumEpisodePicker(
+                            seasons = seasons,
+                            selectedSeason = selectedSeason,
+                            selectedEpisode = selectedEpisode,
+                            latestWatchedPair = latestWatchedPair,
+                            onSelectionChanged = { s, e ->
+                                selectedSeason = s
+                                selectedEpisode = e
+                            }
+                        )
                     }
                 }
 
@@ -1325,7 +1315,7 @@ fun AddNoteDialog(
                     onValueChange = { content = it },
                     placeholder = { Text("这一集的配乐像深夜霓虹一样迷人...", color = TextMuted) },
                     minLines = 3,
-                    maxLines = 6,
+                    maxLines = 5,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = Color.White,
                         unfocusedBorderColor = BorderSubtle,
@@ -1384,8 +1374,8 @@ fun AddNoteDialog(
                 onClick = {
                     onSave(
                         content,
-                        if (isTvShow && linkEpisode) seasonText.toIntOrNull() else null,
-                        if (isTvShow && linkEpisode) episodeText.toIntOrNull() else null,
+                        if (isTvShow && linkEpisode) selectedSeason else null,
+                        if (isTvShow && linkEpisode) selectedEpisode else null,
                         pickedImages.toList()
                     )
                 },

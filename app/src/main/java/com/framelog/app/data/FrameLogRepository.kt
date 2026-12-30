@@ -8,6 +8,7 @@ import com.framelog.app.data.local.MediaItemEntity
 import com.framelog.app.data.local.MediaType
 import com.framelog.app.data.local.SeasonEntity
 import com.framelog.app.data.local.WatchStatus
+import com.framelog.app.ui.components.NanoStarStyle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import java.time.LocalDate
@@ -21,6 +22,8 @@ data class MediaSummary(
     val activeSeasonNumber: Int,
     val activeSeasonWatched: Int,
     val activeSeasonTotal: Int,
+    val latestWatchedSeason: Int?,
+    val latestWatchedEpisode: Int?,
     val noteCount: Int
 ) {
     val progressFraction: Float
@@ -50,7 +53,20 @@ data class MediaDetailData(
     val seasons: List<SeasonEntity>,
     val watchedMap: Map<Pair<Int, Int>, EpisodeProgressEntity>,
     val notes: List<DiaryNoteEntity>
-)
+) {
+    /**
+     * Most recently watched (seasonNumber, episodeNumber) ordered by watchedAt timestamp first,
+     * falling back to highest season & episode number if watchedAt timestamps are equal/null.
+     */
+    val latestWatchedPair: Pair<Int, Int>?
+        get() = watchedMap.values
+            .maxWithOrNull(
+                compareBy<EpisodeProgressEntity> { it.watchedAt ?: 0L }
+                    .thenBy { it.seasonNumber }
+                    .thenBy { it.episodeNumber }
+            )
+            ?.let { it.seasonNumber to it.episodeNumber }
+}
 
 data class CalendarDayActivity(
     val date: LocalDate,
@@ -78,6 +94,12 @@ data class DiaryNoteWithMedia(
     val accentColorIndex: Int
 )
 
+data class SpectrumSlice(
+    val label: String,
+    val percent: Int,
+    val colorHex: Long
+)
+
 data class WatchStats(
     val totalMoviesCompleted: Int,
     val totalShowsCount: Int,
@@ -89,7 +111,8 @@ data class WatchStats(
     val totalNotesCount: Int,
     val bestDayEpisodeCount: Int,
     val weekdayCounts: List<Int>,
-    val spectrumBreakdown: List<Pair<String, Int>>,
+    val spectrumSlices: List<SpectrumSlice>,
+    val isUsingMoodSpectrum: Boolean,
     val completionPercent: Int
 )
 
@@ -120,6 +143,12 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
                     (1..season.episodeCount).count { ep -> (season.seasonNumber to ep) in watchedSet }
                 }
 
+                val latestEp = watched.maxWithOrNull(
+                    compareBy<EpisodeProgressEntity> { it.watchedAt ?: 0L }
+                        .thenBy { it.seasonNumber }
+                        .thenBy { it.episodeNumber }
+                )
+
                 val activeSeason = seasons.firstOrNull { season ->
                     val seasonWatched = (1..season.episodeCount).count { ep ->
                         (season.seasonNumber to ep) in watchedSet
@@ -143,6 +172,8 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
                     activeSeasonNumber = activeSeasonNum,
                     activeSeasonWatched = activeSeasonWatched,
                     activeSeasonTotal = activeSeasonTotal,
+                    latestWatchedSeason = latestEp?.seasonNumber,
+                    latestWatchedEpisode = latestEp?.episodeNumber,
                     noteCount = notesByMedia[item.id]?.size ?: 0
                 )
             }
@@ -304,26 +335,49 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
                 }
             }
 
-            val moodCounts = items.filter { it.moodTag.isNotBlank() }
+            // Build real percentage-normalized SpectrumSlices from the 8 3D mood stars!
+            val moodEntries = items.filter { it.moodTag.isNotBlank() }
                 .groupingBy { it.moodTag }
                 .eachCount()
                 .entries
                 .sortedByDescending { it.value }
-                .take(3)
+                .take(5)
 
-            val spectrum = if (moodCounts.isNotEmpty()) {
-                val sum = moodCounts.sumOf { it.value }.coerceAtLeast(1)
-                moodCounts.map { it.key to ((it.value * 100f) / sum).toInt() }
-            } else {
-                val total = items.size.coerceAtLeast(1)
-                val tvPct = ((items.count { it.mediaType == MediaType.TV_SHOW } * 100f) / total).toInt()
-                val donePct = ((items.count { it.watchStatus == WatchStatus.COMPLETED } * 100f) / total).toInt()
-                val wishPct = (100 - tvPct).coerceAtLeast(0)
-                if (items.isEmpty()) {
-                    listOf("剧集" to 65, "电影" to 23, "想看" to 12)
-                } else {
-                    listOf("剧集占比" to tvPct, "已看完结" to donePct, "电影占比" to wishPct)
+            val hasMoods = moodEntries.isNotEmpty()
+            val slices: List<SpectrumSlice> = if (hasMoods) {
+                val sum = moodEntries.sumOf { it.value }.coerceAtLeast(1)
+                val rawPcts = moodEntries.map { (it.value * 100f / sum).toInt() }.toMutableList()
+                val diff = 100 - rawPcts.sum()
+                if (rawPcts.isNotEmpty()) rawPcts[0] = (rawPcts[0] + diff).coerceAtLeast(1)
+                moodEntries.mapIndexed { idx, entry ->
+                    val starColor = NanoStarStyle.fromMood(entry.key)?.colorHex ?: 0xFFE2F868
+                    SpectrumSlice(
+                        label = entry.key,
+                        percent = rawPcts[idx],
+                        colorHex = starColor
+                    )
                 }
+            } else if (items.isNotEmpty()) {
+                // Fallback to WatchStatus distribution until user picks mood stars
+                val statusPairs = listOf(
+                    Triple("在看", items.count { it.watchStatus == WatchStatus.WATCHING }, 0xFFFF9A3C),
+                    Triple("已看", items.count { it.watchStatus == WatchStatus.COMPLETED }, 0xFF62D8FF),
+                    Triple("想看", items.count { it.watchStatus == WatchStatus.PLAN_TO_WATCH }, 0xFFC77DFF),
+                    Triple("搁置", items.count { it.watchStatus == WatchStatus.DROPPED }, 0xFF969CB2)
+                ).filter { it.second > 0 }
+                val sum = statusPairs.sumOf { it.second }.coerceAtLeast(1)
+                val rawPcts = statusPairs.map { (it.second * 100f / sum).toInt() }.toMutableList()
+                val diff = 100 - rawPcts.sum()
+                if (rawPcts.isNotEmpty()) rawPcts[0] = (rawPcts[0] + diff).coerceAtLeast(1)
+                statusPairs.mapIndexed { idx, triple ->
+                    SpectrumSlice(triple.first, rawPcts[idx], triple.third)
+                }
+            } else {
+                listOf(
+                    SpectrumSlice("上头", 52, 0xFFFF9A3C),
+                    SpectrumSlice("神作", 32, 0xFF62D8FF),
+                    SpectrumSlice("治愈", 16, 0xFFC77DFF)
+                )
             }
 
             val totalPlannedEps = seasons.sumOf { it.episodeCount } + items.count { it.mediaType == MediaType.MOVIE }
@@ -345,7 +399,8 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
                 totalNotesCount = notes.size,
                 bestDayEpisodeCount = bestDay,
                 weekdayCounts = weekBuckets.toList(),
-                spectrumBreakdown = spectrum,
+                spectrumSlices = slices,
+                isUsingMoodSpectrum = hasMoods,
                 completionPercent = completionPct
             )
         }
@@ -422,11 +477,6 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
         mediaDao.deleteById(mediaId)
     }
 
-    /**
-     * Batch mark/unmark episodes.
-     * Pass [watchedDate] = null to mark episodes as "以前看过（不记具体日期）",
-     * or pass a specific [LocalDate] (today or any past date) to log them on the calendar!
-     */
     suspend fun setEpisodesWatchedBatch(
         mediaId: Long,
         seasonNumber: Int,
@@ -441,7 +491,7 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
             val existing = episodeDao.getForMedia(mediaId)
                 .associateBy { it.seasonNumber to it.episodeNumber }
 
-            val toUpsert = episodeNumbers.map { epNum ->
+            val toUpsert = episodeNumbers.mapIndexed { idx, epNum ->
                 val prev = existing[seasonNumber to epNum]
                 EpisodeProgressEntity(
                     id = prev?.id ?: 0,
@@ -449,7 +499,8 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
                     seasonNumber = seasonNumber,
                     episodeNumber = epNum,
                     isWatched = watched,
-                    watchedAt = if (watched) now else null,
+                    // Preserve ascending micro-offset so the highest episode in a batch swipe is "most recent"
+                    watchedAt = if (watched) now + idx else null,
                     watchedDate = dateStr
                 )
             }
@@ -458,10 +509,6 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
         }
     }
 
-    /**
-     * Retroactively update the [watchedDate] (or clear it to null for "不记日期")
-     * on all ALREADY-watched episodes in a specific season.
-     */
     suspend fun updateSeasonWatchedEpisodesDate(
         mediaId: Long,
         seasonNumber: Int,

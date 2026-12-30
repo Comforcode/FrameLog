@@ -25,6 +25,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.framelog.app.data.SpectrumSlice
 import com.framelog.app.data.UserSettings
 import com.framelog.app.data.WatchStats
 import com.framelog.app.data.local.WatchStatus
@@ -79,7 +80,12 @@ private fun FrameLogRoot(app: FrameLogApplication) {
             totalNotesCount = 0,
             bestDayEpisodeCount = 0,
             weekdayCounts = List(7) { 0 },
-            spectrumBreakdown = listOf("剧集" to 65, "电影" to 23, "想看" to 12),
+            spectrumSlices = listOf(
+                SpectrumSlice("上头", 52, 0xFFFF9A3C),
+                SpectrumSlice("神作", 32, 0xFF62D8FF),
+                SpectrumSlice("治愈", 16, 0xFFC77DFF)
+            ),
+            isUsingMoodSpectrum = false,
             completionPercent = 0
         )
     )
