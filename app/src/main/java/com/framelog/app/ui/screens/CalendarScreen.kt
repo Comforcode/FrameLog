@@ -13,23 +13,36 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,10 +59,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.framelog.app.data.CalendarDayActivity
+import com.framelog.app.data.MediaDetailData
+import com.framelog.app.data.MediaSummary
+import com.framelog.app.data.local.MediaItemEntity
+import com.framelog.app.data.local.MediaType
+import com.framelog.app.data.local.WatchStatus
+import com.framelog.app.ui.components.EpisodeDragGrid
 import com.framelog.app.ui.components.PosterImage
 import com.framelog.app.ui.theme.AuraCoral
 import com.framelog.app.ui.theme.AuraLime
 import com.framelog.app.ui.theme.AuraViolet
+import com.framelog.app.ui.theme.BentoMint
 import com.framelog.app.ui.theme.CardDark
 import com.framelog.app.ui.theme.CardElevated
 import com.framelog.app.ui.theme.InkDark
@@ -58,6 +78,7 @@ import com.framelog.app.ui.theme.TextMuted
 import com.framelog.app.ui.theme.TextPrimary
 import com.framelog.app.ui.theme.TextSecondary
 import com.framelog.app.ui.theme.VoidBlack
+import kotlinx.coroutines.flow.Flow
 import java.io.File
 import java.time.LocalDate
 import java.time.YearMonth
@@ -66,17 +87,17 @@ import java.util.Locale
 
 private val WeekHeaders = listOf("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT")
 
-/**
- * Screen 04: Full-Bleed Poster Monthly Calendar + Today's Board
- * (matches Nano Banana Board 2 Left Phone!).
- */
 @Composable
 fun CalendarScreen(
     yearMonth: YearMonth,
     onChangeMonth: (YearMonth) -> Unit,
     calendarData: Map<LocalDate, CalendarDayActivity>,
+    summaries: List<MediaSummary>,
+    observeMediaDetail: (Long) -> Flow<MediaDetailData?>,
+    onBatchSetEpisodesOnDate: (mediaId: Long, seasonNumber: Int, episodes: Set<Int>, watched: Boolean, date: LocalDate) -> Unit,
+    onLogMovieOnDate: (item: MediaItemEntity, date: LocalDate) -> Unit,
     onOpenMedia: (Long) -> Unit,
-    onAddClick: () -> Unit,
+    onAddNewMediaClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var selectedDate by remember(yearMonth) {
@@ -85,6 +106,7 @@ fun CalendarScreen(
             if (YearMonth.from(today) == yearMonth) today else yearMonth.atDay(1)
         )
     }
+    var showLogOnDateDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 108.dp),
@@ -93,7 +115,7 @@ fun CalendarScreen(
             .fillMaxSize()
             .background(VoidBlack)
     ) {
-        // Editorial Month Header ("June 2026 / 观影月历")
+        // Editorial Month Header
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -107,7 +129,7 @@ fun CalendarScreen(
                         color = TextPrimary
                     )
                     Text(
-                        text = "观影月历",
+                        text = "观影月历 · 点选任意日期可在下方补记集数",
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextMuted
                     )
@@ -181,7 +203,7 @@ fun CalendarScreen(
             }
         }
 
-        // Bottom "当日观影 · Today's Board" Card (Board 2 Left Phone bottom!)
+        // Bottom "当日观影 · Today's Board" Card — unified `+` logs existing shows OR adds new!
         item {
             val dayActivity = calendarData[selectedDate]
             Column(
@@ -194,56 +216,70 @@ fun CalendarScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "当日观影 · Today's Board",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = TextSecondary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = selectedDate.toString(),
-                        fontFamily = MonoFont,
-                        fontSize = 11.sp,
-                        color = AuraCoral
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "当日观影 · Today's Board",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = TextSecondary
+                        )
+                        Text(
+                            text = selectedDate.toString(),
+                            fontFamily = MonoFont,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = AuraCoral
+                        )
+                    }
+
+                    // Always-accessible "+ 补记集数" pill button for the selected date!
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(BentoMint)
+                            .clickable {
+                                if (summaries.isEmpty()) {
+                                    onAddNewMediaClick()
+                                } else {
+                                    showLogOnDateDialog = true
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = "补记", tint = InkDark, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text(
+                            text = if (selectedDate == LocalDate.now()) "记集数" else "补记这天",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Black,
+                            color = InkDark
+                        )
+                    }
                 }
 
                 if (dayActivity == null || (dayActivity.entries.isEmpty() && dayActivity.notes.isEmpty())) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "这天暂无打卡记录，去刷一集吧",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextMuted,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(CardElevated)
-                                .clickable { onAddClick() }
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = "添加", tint = Color.White, modifier = Modifier.size(20.dp))
-                        }
-                    }
+                    Text(
+                        text = "这天还没有观影打卡，点右上角「+」可以直接把片单里已有剧集的集数记到这一天。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextMuted
+                    )
                 } else {
                     dayActivity.entries.forEach { entry ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(CardElevated)
                                 .clickable { onOpenMedia(entry.mediaId) }
+                                .padding(10.dp)
                         ) {
                             PosterImage(
                                 posterPath = entry.posterPath,
                                 title = entry.title,
                                 accentIndex = entry.mediaId.toInt(),
-                                cornerRadius = 10.dp,
-                                modifier = Modifier.width(42.dp).height(56.dp)
+                                cornerRadius = 8.dp,
+                                modifier = Modifier.width(38.dp).height(52.dp)
                             )
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -259,25 +295,273 @@ fun CalendarScreen(
                                     text = entry.summaryLabel,
                                     fontFamily = MonoFont,
                                     fontSize = 12.sp,
-                                    color = TextSecondary
+                                    color = AuraLime
                                 )
                             }
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(CardElevated)
-                                    .clickable { onOpenMedia(entry.mediaId) }
-                            ) {
-                                Icon(Icons.Rounded.Add, contentDescription = "进入", tint = Color.White, modifier = Modifier.size(18.dp))
-                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = "查看详情",
+                                tint = TextMuted,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
                 }
             }
         }
     }
+
+    if (showLogOnDateDialog) {
+        LogExistingMediaOnDateDialog(
+            targetDate = selectedDate,
+            summaries = summaries,
+            observeMediaDetail = observeMediaDetail,
+            onBatchSetEpisodesOnDate = onBatchSetEpisodesOnDate,
+            onLogMovieOnDate = { movie ->
+                onLogMovieOnDate(movie, selectedDate)
+                showLogOnDateDialog = false
+            },
+            onCreateNewMedia = {
+                showLogOnDateDialog = false
+                onAddNewMediaClick()
+            },
+            onDismiss = { showLogOnDateDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun LogExistingMediaOnDateDialog(
+    targetDate: LocalDate,
+    summaries: List<MediaSummary>,
+    observeMediaDetail: (Long) -> Flow<MediaDetailData?>,
+    onBatchSetEpisodesOnDate: (mediaId: Long, seasonNumber: Int, episodes: Set<Int>, watched: Boolean, date: LocalDate) -> Unit,
+    onLogMovieOnDate: (MediaItemEntity) -> Unit,
+    onCreateNewMedia: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var pickedSummary by remember { mutableStateOf<MediaSummary?>(null) }
+
+    // Sort watching TV shows first so the show the user is actively catching up on is right at top
+    val sortedSummaries = remember(summaries) {
+        summaries.sortedWith(
+            compareBy<MediaSummary> {
+                when (it.item.watchStatus) {
+                    WatchStatus.WATCHING -> 0
+                    WatchStatus.PLAN_TO_WATCH -> 1
+                    WatchStatus.COMPLETED -> 2
+                    WatchStatus.DROPPED -> 3
+                }
+            }.thenByDescending { it.item.updatedAt }
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CardDark,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (pickedSummary != null) {
+                    IconButton(
+                        onClick = { pickedSummary = null },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "重选作品", tint = TextPrimary, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(Modifier.width(6.dp))
+                }
+                Column {
+                    Text(
+                        text = pickedSummary?.item?.title ?: "选择要记入当天的作品",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "归属日期：$targetDate",
+                        fontFamily = MonoFont,
+                        fontSize = 11.sp,
+                        color = AuraCoral
+                    )
+                }
+            }
+        },
+        text = {
+            val chosen = pickedSummary
+            if (chosen == null) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.heightIn(max = 300.dp)
+                    ) {
+                        items(sortedSummaries, key = { it.item.id }) { s ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(CardElevated)
+                                    .clickable {
+                                        if (s.item.mediaType == MediaType.MOVIE) {
+                                            onLogMovieOnDate(s.item)
+                                        } else {
+                                            pickedSummary = s
+                                        }
+                                    }
+                                    .padding(10.dp)
+                            ) {
+                                PosterImage(
+                                    posterPath = s.item.posterPath,
+                                    title = s.item.title,
+                                    accentIndex = s.item.accentColorIndex,
+                                    cornerRadius = 8.dp,
+                                    modifier = Modifier.width(36.dp).height(50.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = s.item.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (s.item.mediaType == MediaType.TV_SHOW) {
+                                            "剧集 · ${s.progressBadgeText}"
+                                        } else {
+                                            "电影 · 点此直接标为 $targetDate 看完"
+                                        },
+                                        fontSize = 11.sp,
+                                        color = TextSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Secondary entry to create a brand-new show if not in library yet
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .border(1.dp, AuraLime.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                            .clickable { onCreateNewMedia() }
+                            .padding(vertical = 10.dp)
+                    ) {
+                        Text(
+                            text = "+ 片单里还没有？去收录新剧集/电影",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = AuraLime
+                        )
+                    }
+                }
+            } else {
+                // Step 2: Live Season & Drag-to-Select Episode Picker for chosen TV Show on targetDate!
+                val detail by remember(chosen.item.id) {
+                    observeMediaDetail(chosen.item.id)
+                }.collectAsState(initial = null)
+
+                var seasonNum by remember(chosen.item.id) {
+                    mutableIntStateOf(chosen.activeSeasonNumber)
+                }
+
+                val currentDetail = detail
+                if (currentDetail == null) {
+                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                        Text("加载集数中...", color = TextSecondary)
+                    }
+                } else {
+                    val seasons = currentDetail.seasons
+                    val activeSeason = seasons.firstOrNull { it.seasonNumber == seasonNum } ?: seasons.firstOrNull()
+                    val dateStr = targetDate.toString()
+
+                    val seasonEntries = remember(currentDetail.watchedMap, activeSeason?.seasonNumber) {
+                        val sNum = activeSeason?.seasonNumber ?: 1
+                        currentDetail.watchedMap.entries
+                            .filter { it.key.first == sNum }
+                            .associate { it.key.second to it.value }
+                    }
+                    val watchedSet = remember(seasonEntries) { seasonEntries.keys }
+                    val undatedSet = remember(seasonEntries) {
+                        seasonEntries.filter { it.value.watchedDate == null }.keys
+                    }
+                    val onThisDateSet = remember(seasonEntries, dateStr) {
+                        seasonEntries.filter { it.value.watchedDate == dateStr }.keys
+                    }
+
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .heightIn(max = 360.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(seasons, key = { it.id }) { s ->
+                                val sel = s.seasonNumber == activeSeason?.seasonNumber
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (sel) Color.White else CardElevated)
+                                        .clickable { seasonNum = s.seasonNumber }
+                                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = "S${s.seasonNumber}",
+                                        fontFamily = MonoFont,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 12.sp,
+                                        color = if (sel) InkDark else TextSecondary
+                                    )
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = "轻点或直接按住滑动连选当天看的集数（白框圆圈 = 已记在 $dateStr，本季当天已记 ${onThisDateSet.size} 集）",
+                            fontSize = 11.sp,
+                            color = TextMuted
+                        )
+
+                        if (activeSeason != null) {
+                            EpisodeDragGrid(
+                                episodeCount = activeSeason.episodeCount,
+                                watchedEpisodes = watchedSet,
+                                undatedWatchedEpisodes = undatedSet,
+                                highlightedDateEpisodes = onThisDateSet,
+                                dateAssignMode = true,
+                                directDragMode = true, // Immediate swipe-to-select inside popup!
+                                onBatchSetWatched = { eps, watched ->
+                                    onBatchSetEpisodesOnDate(
+                                        chosen.item.id,
+                                        activeSeason.seasonNumber,
+                                        eps,
+                                        watched,
+                                        targetDate
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (pickedSummary != null) {
+                Button(
+                    onClick = onDismiss,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = InkDark)
+                ) { Text("完成", fontWeight = FontWeight.Bold) }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("关闭", color = TextSecondary) }
+        }
+    )
 }
 
 @Composable
@@ -346,7 +630,6 @@ private fun PosterCalendarCell(
             )
         }
 
-        // Crisp white circular count badge in top-right (p9 & Board 2 Left Phone!)
         if (activity != null && activity.totalCount >= 1) {
             Box(
                 modifier = Modifier

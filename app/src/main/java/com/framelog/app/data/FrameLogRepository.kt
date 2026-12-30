@@ -88,8 +88,8 @@ data class WatchStats(
     val thisYearItemsCompleted: Int,
     val totalNotesCount: Int,
     val bestDayEpisodeCount: Int,
-    val weekdayCounts: List<Int>, // Mon(0) .. Sun(6)
-    val spectrumBreakdown: List<Pair<String, Int>>, // Label -> percentage
+    val weekdayCounts: List<Int>,
+    val spectrumBreakdown: List<Pair<String, Int>>,
     val completionPercent: Int
 )
 
@@ -295,17 +295,15 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
                 .values
                 .maxOrNull() ?: 0
 
-            // Weekday counts Mon(1)..Sun(7)
             val weekBuckets = IntArray(7)
             watchedEps.forEach { ep ->
                 val d = ep.watchedDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
                 if (d != null) {
-                    val idx = d.dayOfWeek.value - 1 // 0..6
+                    val idx = d.dayOfWeek.value - 1
                     if (idx in 0..6) weekBuckets[idx]++
                 }
             }
 
-            // Spectrum breakdown (by mood tag or media category)
             val moodCounts = items.filter { it.moodTag.isNotBlank() }
                 .groupingBy { it.moodTag }
                 .eachCount()
@@ -400,15 +398,22 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
         mediaId
     }
 
-    suspend fun updateMediaItem(item: MediaItemEntity) {
+    suspend fun updateMediaItem(
+        item: MediaItemEntity,
+        preserveExactCompletedDate: Boolean = false
+    ) {
+        val prev = mediaDao.getById(item.id)
         val today = LocalDate.now().toString()
+        val resolvedCompletedDate = when {
+            preserveExactCompletedDate -> item.completedDate
+            item.watchStatus == WatchStatus.COMPLETED && prev?.watchStatus != WatchStatus.COMPLETED -> {
+                item.completedDate ?: today
+            }
+            else -> item.completedDate
+        }
         val updated = item.copy(
             updatedAt = System.currentTimeMillis(),
-            completedDate = if (item.watchStatus == WatchStatus.COMPLETED) {
-                item.completedDate ?: today
-            } else {
-                item.completedDate
-            }
+            completedDate = resolvedCompletedDate
         )
         mediaDao.update(updated)
     }
@@ -417,17 +422,22 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
         mediaDao.deleteById(mediaId)
     }
 
+    /**
+     * Batch mark/unmark episodes.
+     * Pass [watchedDate] = null to mark episodes as "以前看过（不记具体日期）",
+     * or pass a specific [LocalDate] (today or any past date) to log them on the calendar!
+     */
     suspend fun setEpisodesWatchedBatch(
         mediaId: Long,
         seasonNumber: Int,
         episodeNumbers: Collection<Int>,
         watched: Boolean,
-        date: LocalDate = LocalDate.now()
+        watchedDate: LocalDate? = LocalDate.now()
     ) {
         if (episodeNumbers.isEmpty()) return
         db.withTransaction {
             val now = System.currentTimeMillis()
-            val dateStr = if (watched) date.toString() else null
+            val dateStr = if (watched) watchedDate?.toString() else null
             val existing = episodeDao.getForMedia(mediaId)
                 .associateBy { it.seasonNumber to it.episodeNumber }
 
@@ -444,7 +454,29 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
                 )
             }
             episodeDao.upsertAll(toUpsert)
-            syncShowStatusAfterEpisodeChange(mediaId, now, date.toString())
+            syncShowStatusAfterEpisodeChange(mediaId, now, watchedDate?.toString())
+        }
+    }
+
+    /**
+     * Retroactively update the [watchedDate] (or clear it to null for "不记日期")
+     * on all ALREADY-watched episodes in a specific season.
+     */
+    suspend fun updateSeasonWatchedEpisodesDate(
+        mediaId: Long,
+        seasonNumber: Int,
+        newDate: LocalDate?
+    ) {
+        db.withTransaction {
+            val dateStr = newDate?.toString()
+            val seasonWatched = episodeDao.getForMedia(mediaId)
+                .filter { it.seasonNumber == seasonNumber && it.isWatched }
+            if (seasonWatched.isEmpty()) return@withTransaction
+            val updated = seasonWatched.map { it.copy(watchedDate = dateStr) }
+            episodeDao.upsertAll(updated)
+            mediaDao.getById(mediaId)?.let {
+                mediaDao.update(it.copy(updatedAt = System.currentTimeMillis()))
+            }
         }
     }
 
@@ -463,7 +495,8 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
                             mediaId = mediaId,
                             seasonNumber = season.seasonNumber,
                             episodeNumbers = listOf(ep),
-                            watched = true
+                            watched = true,
+                            watchedDate = LocalDate.now()
                         )
                         return@withTransaction
                     }
@@ -472,7 +505,11 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
         }
     }
 
-    private suspend fun syncShowStatusAfterEpisodeChange(mediaId: Long, now: Long, today: String) {
+    private suspend fun syncShowStatusAfterEpisodeChange(
+        mediaId: Long,
+        now: Long,
+        fallbackCompletedDate: String?
+    ) {
         val item = mediaDao.getById(mediaId) ?: return
         if (item.mediaType != MediaType.TV_SHOW) return
         val seasons = seasonDao.getForMedia(mediaId)
@@ -493,7 +530,11 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
             item.copy(
                 watchStatus = nextStatus,
                 updatedAt = now,
-                completedDate = if (nextStatus == WatchStatus.COMPLETED) item.completedDate ?: today else item.completedDate
+                completedDate = if (nextStatus == WatchStatus.COMPLETED) {
+                    item.completedDate ?: fallbackCompletedDate
+                } else {
+                    item.completedDate
+                }
             )
         )
     }
@@ -559,6 +600,23 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
                 mediaDao.update(it.copy(updatedAt = now))
             }
         }
+    }
+
+    suspend fun updateDiaryNote(
+        note: DiaryNoteEntity,
+        newContent: String,
+        seasonNumber: Int?,
+        episodeNumber: Int?,
+        imagePaths: List<String>
+    ) {
+        noteDao.update(
+            note.copy(
+                content = newContent.trim(),
+                seasonNumber = seasonNumber,
+                episodeNumber = episodeNumber,
+                imagePaths = imagePaths.joinToString("|")
+            )
+        )
     }
 
     suspend fun deleteDiaryNote(noteId: Long) {

@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,6 +47,8 @@ import com.framelog.app.ui.theme.MonoFont
 private val GlowStopLime = Color(0xFFD6FF57)
 private val GlowStopGold = Color(0xFFF6D95C)
 private val GlowStopCoral = Color(0xFFFF884D)
+private val UndatedWatchedBg = Color(0xFF343846)
+private val UndatedWatchedBorder = Color(0xFF9FB86A)
 private val UnwatchedCircle = Color(0xFF22222B)
 private val UnwatchedText = Color(0xFFA2A2B4)
 
@@ -58,12 +62,18 @@ private fun episodeGradientColor(colFraction: Float): Color {
 }
 
 /**
- * Glowing Lime -> Gold -> Tangerine circular episode matrix matching Nano Banana Board 1 Screen 02!
+ * Glowing circular episode matrix with distinct visual cue for:
+ * - Dated watched episodes (bright Lime->Gold->Coral fill + tiny date dot)
+ * - Undated "以前看过（不记日期）" watched episodes (soft frosted slate-olive pill with lime rim + check tint,
+ *   or highlighted coral when actively highlighted for a specific calendar date!)
  */
 @Composable
 fun EpisodeDragGrid(
     episodeCount: Int,
     watchedEpisodes: Set<Int>,
+    undatedWatchedEpisodes: Set<Int> = emptySet(),
+    highlightedDateEpisodes: Set<Int> = emptySet(),
+    dateAssignMode: Boolean = false,
     directDragMode: Boolean,
     onBatchSetWatched: (episodes: Set<Int>, watched: Boolean) -> Unit,
     modifier: Modifier = Modifier,
@@ -71,6 +81,8 @@ fun EpisodeDragGrid(
 ) {
     val haptic = LocalHapticFeedback.current
     val latestWatched by rememberUpdatedState(watchedEpisodes)
+    val latestHighlighted by rememberUpdatedState(highlightedDateEpisodes)
+    val latestDateAssignMode by rememberUpdatedState(dateAssignMode)
     val latestCallback by rememberUpdatedState(onBatchSetWatched)
 
     val cellBoundsInRoot = remember(episodeCount) { mutableStateMapOf<Int, Rect>() }
@@ -87,12 +99,20 @@ fun EpisodeDragGrid(
         return cellBoundsInRoot.entries.firstOrNull { (_, rect) -> rect.contains(rootPoint) }?.key
     }
 
+    fun shouldTurnOn(ep: Int): Boolean {
+        return if (latestDateAssignMode) {
+            ep !in latestHighlighted
+        } else {
+            ep !in latestWatched
+        }
+    }
+
     fun startDragAt(localPos: Offset) {
         val startEp = findEpisodeAtLocal(localPos) ?: return
         isDragging = true
         dragStartEp = startEp
         lastHitEp = startEp
-        dragTargetWatched = startEp !in latestWatched
+        dragTargetWatched = shouldTurnOn(startEp)
         dragHoveredSet = setOf(startEp)
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
     }
@@ -147,7 +167,7 @@ fun EpisodeDragGrid(
                 detectTapGestures(
                     onTap = { localPos ->
                         val ep = findEpisodeAtLocal(localPos) ?: return@detectTapGestures
-                        val target = ep !in latestWatched
+                        val target = shouldTurnOn(ep)
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         latestCallback(setOf(ep), target)
                     }
@@ -189,12 +209,16 @@ fun EpisodeDragGrid(
                     } else {
                         epNum in watchedEpisodes
                     }
+                    val isUndated = !inDragSelection && epNum in undatedWatchedEpisodes
+                    val isOnTargetDate = epNum in highlightedDateEpisodes
                     val colFrac = if (columns > 1) colIdx.toFloat() / (columns - 1).toFloat() else 0f
 
                     EpisodeCircleCell(
                         episodeNumber = epNum,
                         colFraction = colFrac,
                         isWatched = effectiveWatched,
+                        isUndated = isUndated,
+                        isOnTargetDate = isOnTargetDate,
                         isActivelyDragged = inDragSelection,
                         modifier = Modifier
                             .weight(1f)
@@ -217,27 +241,37 @@ private fun EpisodeCircleCell(
     episodeNumber: Int,
     colFraction: Float,
     isWatched: Boolean,
+    isUndated: Boolean,
+    isOnTargetDate: Boolean,
     isActivelyDragged: Boolean,
     modifier: Modifier = Modifier
 ) {
     val activeGlow = remember(colFraction) { episodeGradientColor(colFraction) }
     val bgColor by animateColorAsState(
-        targetValue = if (isWatched) activeGlow else UnwatchedCircle,
+        targetValue = when {
+            !isWatched -> UnwatchedCircle
+            isUndated -> UndatedWatchedBg
+            else -> activeGlow
+        },
         label = "epBg"
     )
     val textColor by animateColorAsState(
-        targetValue = if (isWatched) InkDark else UnwatchedText,
+        targetValue = when {
+            !isWatched -> UnwatchedText
+            isUndated -> GlowStopLime
+            else -> InkDark
+        },
         label = "epText"
     )
 
     Box(
         modifier = modifier
             .drawBehind {
-                if (isWatched) {
+                if (isWatched && !isUndated) {
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                activeGlow.copy(alpha = if (isActivelyDragged) 0.55f else 0.34f),
+                                activeGlow.copy(alpha = if (isActivelyDragged) 0.55f else 0.32f),
                                 Color.Transparent
                             ),
                             center = center,
@@ -251,10 +285,11 @@ private fun EpisodeCircleCell(
             .clip(CircleShape)
             .background(bgColor)
             .then(
-                if (isActivelyDragged) {
-                    Modifier.border(2.dp, Color.White, CircleShape)
-                } else {
-                    Modifier
+                when {
+                    isActivelyDragged -> Modifier.border(2.dp, Color.White, CircleShape)
+                    isOnTargetDate -> Modifier.border(2.dp, Color.White, CircleShape)
+                    isWatched && isUndated -> Modifier.border(1.5.dp, UndatedWatchedBorder, CircleShape)
+                    else -> Modifier
                 }
             ),
         contentAlignment = Alignment.Center
@@ -266,5 +301,16 @@ private fun EpisodeCircleCell(
             fontSize = if (episodeNumber >= 100) 11.sp else 13.sp,
             color = textColor
         )
+        // Subtle tiny dot at bottom when watched with a recorded calendar date!
+        if (isWatched && !isUndated) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 4.dp)
+                    .size(3.5.dp)
+                    .clip(CircleShape)
+                    .background(InkDark.copy(alpha = 0.55f))
+            )
+        }
     }
 }

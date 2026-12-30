@@ -27,6 +27,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.framelog.app.data.UserSettings
 import com.framelog.app.data.WatchStats
+import com.framelog.app.data.local.WatchStatus
 import com.framelog.app.ui.components.FloatingPillBottomBar
 import com.framelog.app.ui.components.MainTab
 import com.framelog.app.ui.screens.AddEditMediaScreen
@@ -129,8 +130,32 @@ private fun FrameLogRoot(app: FrameLogApplication) {
                     yearMonth = calendarMonth,
                     onChangeMonth = { calendarMonth = it },
                     calendarData = calendarData,
+                    summaries = summaries,
+                    observeMediaDetail = { id -> app.repository.observeMediaDetail(id) },
+                    onBatchSetEpisodesOnDate = { mediaId, seasonNum, eps, watched, date ->
+                        scope.launch {
+                            app.repository.setEpisodesWatchedBatch(
+                                mediaId = mediaId,
+                                seasonNumber = seasonNum,
+                                episodeNumbers = eps,
+                                watched = watched,
+                                watchedDate = date
+                            )
+                        }
+                    },
+                    onLogMovieOnDate = { movieItem, date ->
+                        scope.launch {
+                            app.repository.updateMediaItem(
+                                item = movieItem.copy(
+                                    watchStatus = WatchStatus.COMPLETED,
+                                    completedDate = date.toString()
+                                ),
+                                preserveExactCompletedDate = true
+                            )
+                        }
+                    },
                     onOpenMedia = { id -> navController.navigate("detail/$id") },
-                    onAddClick = { navController.navigate("add") }
+                    onAddNewMediaClick = { navController.navigate("add") }
                 )
             }
 
@@ -154,6 +179,20 @@ private fun FrameLogRoot(app: FrameLogApplication) {
                                 imagePaths = images
                             )
                         }
+                    },
+                    onUpdateNote = { note, content, seasonNum, epNum, images ->
+                        scope.launch {
+                            app.repository.updateDiaryNote(
+                                note = note,
+                                newContent = content,
+                                seasonNumber = seasonNum,
+                                episodeNumber = epNum,
+                                imagePaths = images
+                            )
+                        }
+                    },
+                    onDeleteNote = { noteId ->
+                        scope.launch { app.repository.deleteDiaryNote(noteId) }
                     }
                 )
             }
@@ -248,16 +287,28 @@ private fun FrameLogRoot(app: FrameLogApplication) {
                             navController.popBackStack()
                         }
                     },
-                    onUpdateMedia = { updated ->
-                        scope.launch { app.repository.updateMediaItem(updated) }
+                    onUpdateMedia = { updated, preserveExactDate ->
+                        scope.launch {
+                            app.repository.updateMediaItem(updated, preserveExactDate)
+                        }
                     },
-                    onBatchSetEpisodes = { seasonNum, episodes, watched ->
+                    onBatchSetEpisodes = { seasonNum, episodes, watched, watchedDate ->
                         scope.launch {
                             app.repository.setEpisodesWatchedBatch(
                                 mediaId = mediaId,
                                 seasonNumber = seasonNum,
                                 episodeNumbers = episodes,
-                                watched = watched
+                                watched = watched,
+                                watchedDate = watchedDate
+                            )
+                        }
+                    },
+                    onConvertSeasonWatchedDate = { seasonNum, newDate ->
+                        scope.launch {
+                            app.repository.updateSeasonWatchedEpisodesDate(
+                                mediaId = mediaId,
+                                seasonNumber = seasonNum,
+                                newDate = newDate
                             )
                         }
                     },
@@ -275,6 +326,17 @@ private fun FrameLogRoot(app: FrameLogApplication) {
                             app.repository.addDiaryNote(
                                 mediaId = mediaId,
                                 content = content,
+                                seasonNumber = seasonNum,
+                                episodeNumber = epNum,
+                                imagePaths = images
+                            )
+                        }
+                    },
+                    onUpdateNote = { note, content, seasonNum, epNum, images ->
+                        scope.launch {
+                            app.repository.updateDiaryNote(
+                                note = note,
+                                newContent = content,
                                 seasonNumber = seasonNum,
                                 episodeNumber = epNum,
                                 imagePaths = images

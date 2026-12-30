@@ -2,7 +2,6 @@ package com.framelog.app.ui.screens
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,12 +18,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -54,10 +61,12 @@ import coil.compose.AsyncImage
 import com.framelog.app.data.DiaryNoteWithMedia
 import com.framelog.app.data.MediaStorageHelper
 import com.framelog.app.data.MediaSummary
+import com.framelog.app.data.local.DiaryNoteEntity
 import com.framelog.app.data.local.MediaType
 import com.framelog.app.ui.components.P3RetroBevelButton
 import com.framelog.app.ui.components.PosterImage
 import com.framelog.app.ui.theme.AuraCoral
+import com.framelog.app.ui.theme.AuraCyan
 import com.framelog.app.ui.theme.CardDark
 import com.framelog.app.ui.theme.CardElevated
 import com.framelog.app.ui.theme.InkDark
@@ -68,10 +77,6 @@ import com.framelog.app.ui.theme.TextSecondary
 import com.framelog.app.ui.theme.VoidBlack
 import java.io.File
 
-/**
- * Screen 03: 35mm Contact Sheet Film Roll Diary Wall + Grease-Pencil Circles + p3 Retro Button
- * (matches Nano Banana Board 1 Right Phone!).
- */
 @Composable
 fun FilmRollScreen(
     allNotes: List<DiaryNoteWithMedia>,
@@ -79,11 +84,15 @@ fun FilmRollScreen(
     storageHelper: MediaStorageHelper,
     onOpenMedia: (Long) -> Unit,
     onQuickAddNote: (mediaId: Long, content: String, seasonNumber: Int?, episodeNumber: Int?, imagePaths: List<String>) -> Unit,
+    onUpdateNote: (note: DiaryNoteEntity, content: String, seasonNumber: Int?, episodeNumber: Int?, imagePaths: List<String>) -> Unit,
+    onDeleteNote: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var fullScreenImage by remember { mutableStateOf<String?>(null) }
     var showPickShowDialog by remember { mutableStateOf(false) }
     var targetSummaryForNote by remember { mutableStateOf<MediaSummary?>(null) }
+    var editingItem by remember { mutableStateOf<DiaryNoteWithMedia?>(null) }
+    var pendingDeleteNote by remember { mutableStateOf<DiaryNoteWithMedia?>(null) }
 
     Box(
         modifier = modifier
@@ -91,7 +100,6 @@ fun FilmRollScreen(
             .background(VoidBlack)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Centered Darkroom Header
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
@@ -145,7 +153,7 @@ fun FilmRollScreen(
                 }
             } else {
                 LazyColumn(
-                    contentPadding = PaddingValues(start = 16.dp, end = 18.dp, top = 8.dp, bottom = 176.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 14.dp, top = 8.dp, bottom = 176.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     itemsIndexed(allNotes, key = { _, it -> it.note.id }) { index, item ->
@@ -166,14 +174,15 @@ fun FilmRollScreen(
                                 if (frameImage.isNotBlank()) fullScreenImage = frameImage
                                 else onOpenMedia(item.note.mediaId)
                             },
-                            onRowClick = { onOpenMedia(item.note.mediaId) }
+                            onRowClick = { onOpenMedia(item.note.mediaId) },
+                            onEditClick = { editingItem = item },
+                            onDeleteClick = { pendingDeleteNote = item }
                         )
                     }
                 }
             }
         }
 
-        // Bottom p3 Retro Bevelled "写一条想法" Button sitting right above Floating Bottom Dock
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
@@ -194,7 +203,6 @@ fun FilmRollScreen(
         }
     }
 
-    // Choose which show to attach the quick note to
     if (showPickShowDialog) {
         AlertDialog(
             onDismissRequest = { showPickShowDialog = false },
@@ -246,11 +254,56 @@ fun FilmRollScreen(
             isTvShow = target.item.mediaType == MediaType.TV_SHOW,
             defaultSeason = target.activeSeasonNumber,
             defaultEpisode = target.activeSeasonWatched.takeIf { it > 0 },
+            initialNote = null,
             storageHelper = storageHelper,
             onDismiss = { targetSummaryForNote = null },
             onSave = { content, seasonNum, epNum, images ->
                 onQuickAddNote(target.item.id, content, seasonNum, epNum, images)
                 targetSummaryForNote = null
+            }
+        )
+    }
+
+    // Edit existing note from FilmRoll
+    editingItem?.let { targetItem ->
+        val matchedSummary = summaries.firstOrNull { it.item.id == targetItem.note.mediaId }
+        AddNoteDialog(
+            isTvShow = matchedSummary?.item?.mediaType != MediaType.MOVIE,
+            defaultSeason = targetItem.note.seasonNumber ?: 1,
+            defaultEpisode = targetItem.note.episodeNumber,
+            initialNote = targetItem.note,
+            storageHelper = storageHelper,
+            onDismiss = { editingItem = null },
+            onSave = { content, seasonNum, epNum, images ->
+                onUpdateNote(targetItem.note, content, seasonNum, epNum, images)
+                editingItem = null
+            }
+        )
+    }
+
+    // Mandatory delete confirmation dialog
+    pendingDeleteNote?.let { itemToDelete ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteNote = null },
+            containerColor = CardDark,
+            title = { Text("确认删除这条想法？", color = TextPrimary) },
+            text = {
+                Text(
+                    text = "《${itemToDelete.mediaTitle}》的这条碎碎念及关联剧照记录删除后无法恢复。",
+                    color = TextSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteNote(itemToDelete.note.id)
+                        pendingDeleteNote = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = AuraCoral, contentColor = InkDark)
+                ) { Text("确认删除", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteNote = null }) { Text("保留", color = TextPrimary) }
             }
         )
     }
@@ -288,14 +341,18 @@ private fun ContactSheetRow(
     episodeCode: String?,
     hasChalkCircle: Boolean,
     onFrameClick: () -> Unit,
-    onRowClick: () -> Unit
+    onRowClick: () -> Unit,
+    onEditClick: () -> Unit,
+    onDeleteClick: () -> Unit
 ) {
+    var menuOpen by remember { mutableStateOf(false) }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
     ) {
-        // Left Continuous Vertical 35mm Celluloid Film Strip Segment (Board 1 Right Phone!)
+        // Left 35mm Celluloid Film Strip Segment
         Box(
             modifier = Modifier
                 .width(156.dp)
@@ -308,7 +365,6 @@ private fun ContactSheetRow(
             ) {
                 VerticalSprocketRail(frameCode = "${24 + index}A")
 
-                // Film frame image
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -336,7 +392,6 @@ private fun ContactSheetRow(
                         )
                     }
 
-                    // Orange Kodak-style episode stamp inside frame bottom
                     if (episodeCode != null) {
                         Text(
                             text = episodeCode,
@@ -371,7 +426,6 @@ private fun ContactSheetRow(
                 VerticalSprocketRail(frameCode = "KODAK")
             }
 
-            // Hand-drawn white grease-pencil circle around favorite frames (p10 & Board 1 Right Phone!)
             if (hasChalkCircle) {
                 Canvas(
                     modifier = Modifier
@@ -396,26 +450,69 @@ private fun ContactSheetRow(
             }
         }
 
-        Spacer(Modifier.width(14.dp))
+        Spacer(Modifier.width(12.dp))
 
-        // Right Editorial Note Column (Board 1 Right Phone!)
+        // Right Editorial Note Column with Safe More (...) Menu
         Column(
             verticalArrangement = Arrangement.Center,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
                 .clickable { onRowClick() }
-                .padding(vertical = 10.dp)
+                .padding(vertical = 8.dp)
         ) {
-            Text(
-                text = item.mediaTitle,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                color = AuraCoral,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = item.mediaTitle,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AuraCoral,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+
+                Box {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .clickable { menuOpen = true }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreHoriz,
+                            contentDescription = "更多",
+                            tint = TextMuted,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { menuOpen = false },
+                        modifier = Modifier.background(CardElevated)
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("编辑想法", color = TextPrimary) },
+                            leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null, tint = AuraCyan, modifier = Modifier.size(16.dp)) },
+                            onClick = {
+                                menuOpen = false
+                                onEditClick()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("删除想法", color = AuraCoral) },
+                            leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = AuraCoral, modifier = Modifier.size(16.dp)) },
+                            onClick = {
+                                menuOpen = false
+                                onDeleteClick()
+                            }
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(2.dp))
             Text(
                 text = item.note.content.ifBlank { "（剧照珍藏帧）" },
                 fontSize = 13.sp,

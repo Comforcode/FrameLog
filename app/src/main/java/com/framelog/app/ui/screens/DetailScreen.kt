@@ -28,16 +28,24 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Swipe
+import androidx.compose.material.icons.rounded.Today
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +55,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -86,26 +95,33 @@ import com.framelog.app.ui.components.NanoStarBadgeImage
 import com.framelog.app.ui.components.NanoStarStyle
 import com.framelog.app.ui.components.P3RetroBevelButton
 import com.framelog.app.ui.theme.AuraCoral
+import com.framelog.app.ui.theme.AuraCyan
 import com.framelog.app.ui.theme.AuraGold
 import com.framelog.app.ui.theme.AuraLime
 import com.framelog.app.ui.theme.AuraPink
+import com.framelog.app.ui.theme.BentoMint
 import com.framelog.app.ui.theme.BorderSubtle
 import com.framelog.app.ui.theme.CardDark
 import com.framelog.app.ui.theme.CardElevated
 import com.framelog.app.ui.theme.InkDark
 import com.framelog.app.ui.theme.MonoFont
-import com.framelog.app.ui.theme.SurfaceDark
 import com.framelog.app.ui.theme.TextMuted
 import com.framelog.app.ui.theme.TextPrimary
 import com.framelog.app.ui.theme.TextSecondary
 import com.framelog.app.ui.theme.VoidBlack
 import kotlinx.coroutines.launch
 import java.io.File
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 
-/**
- * Screen 02: Full-Bleed Aura Hero + Glowing Drag-Select Episode Matrix + 3D Nano Star Mood Cards
- * (matches Nano Banana Board 1 Center Phone!).
- */
+private enum class EpisodeDateLogMode {
+    TODAY,
+    UNDATED,
+    CUSTOM_DATE
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DetailScreen(
     detail: MediaDetailData?,
@@ -113,12 +129,14 @@ fun DetailScreen(
     onBack: () -> Unit,
     onEditMedia: (Long) -> Unit,
     onDeleteMedia: (Long) -> Unit,
-    onUpdateMedia: (MediaItemEntity) -> Unit,
-    onBatchSetEpisodes: (seasonNumber: Int, episodes: Set<Int>, watched: Boolean) -> Unit,
+    onUpdateMedia: (item: MediaItemEntity, preserveExactCompletedDate: Boolean) -> Unit,
+    onBatchSetEpisodes: (seasonNumber: Int, episodes: Set<Int>, watched: Boolean, watchedDate: LocalDate?) -> Unit,
+    onConvertSeasonWatchedDate: (seasonNumber: Int, newDate: LocalDate?) -> Unit,
     onAddSeason: (episodeCount: Int) -> Unit,
     onUpdateSeasonCount: (SeasonEntity, Int) -> Unit,
     onDeleteSeason: (SeasonEntity) -> Unit,
     onAddNote: (content: String, seasonNumber: Int?, episodeNumber: Int?, imagePaths: List<String>) -> Unit,
+    onUpdateNote: (note: DiaryNoteEntity, content: String, seasonNumber: Int?, episodeNumber: Int?, imagePaths: List<String>) -> Unit,
     onDeleteNote: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -147,20 +165,49 @@ fun DetailScreen(
     val currentSeason = seasons.firstOrNull { it.seasonNumber == selectedSeasonNumber }
 
     var directDragMode by remember { mutableStateOf(false) }
+    var dateLogMode by remember { mutableStateOf(EpisodeDateLogMode.TODAY) }
+    var customLogDate by remember { mutableStateOf(LocalDate.now().minusDays(1)) }
+    var showEpisodeDatePicker by remember { mutableStateOf(false) }
+    var showMovieDatePicker by remember { mutableStateOf(false) }
 
     var showAddSeasonDialog by remember { mutableStateOf(false) }
     var showEditSeasonDialog by remember { mutableStateOf(false) }
     var showReviewDialog by remember { mutableStateOf(false) }
     var showAddNoteDialog by remember { mutableStateOf(false) }
+    var editingNote by remember { mutableStateOf<DiaryNoteEntity?>(null) }
+    var notePendingDelete by remember { mutableStateOf<DiaryNoteEntity?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showStatusMenu by remember { mutableStateOf(false) }
     var fullScreenImagePath by remember { mutableStateOf<String?>(null) }
 
-    val watchedInCurrentSeason = remember(detail.watchedMap, selectedSeasonNumber) {
-        detail.watchedMap.keys
-            .filter { it.first == selectedSeasonNumber }
-            .map { it.second }
-            .toSet()
+    val activeTargetDate: LocalDate? = when (dateLogMode) {
+        EpisodeDateLogMode.TODAY -> LocalDate.now()
+        EpisodeDateLogMode.UNDATED -> null
+        EpisodeDateLogMode.CUSTOM_DATE -> customLogDate
+    }
+
+    val seasonEntries = remember(detail.watchedMap, selectedSeasonNumber) {
+        detail.watchedMap.entries
+            .filter { it.key.first == selectedSeasonNumber }
+            .associate { it.key.second to it.value }
+    }
+    val watchedInCurrentSeason = remember(seasonEntries) { seasonEntries.keys }
+    val undatedInCurrentSeason = remember(seasonEntries) {
+        seasonEntries.filter { it.value.watchedDate == null }.keys
+    }
+    val datedInCurrentSeasonCount = watchedInCurrentSeason.size - undatedInCurrentSeason.size
+
+    // In UNDATED or CUSTOM_DATE mode, episodes matching the target date are considered "already in target state",
+    // so tapping/dragging episodes watched on a DIFFERENT date converts them to the target date first!
+    val highlightedTargetEpisodes = remember(seasonEntries, dateLogMode, customLogDate) {
+        when (dateLogMode) {
+            EpisodeDateLogMode.TODAY -> emptySet()
+            EpisodeDateLogMode.UNDATED -> undatedInCurrentSeason
+            EpisodeDateLogMode.CUSTOM_DATE -> {
+                val targetStr = customLogDate.toString()
+                seasonEntries.filter { it.value.watchedDate == targetStr }.keys
+            }
+        }
     }
 
     val heroModel: Any? = remember(item.posterPath) {
@@ -177,7 +224,7 @@ fun DetailScreen(
             .fillMaxSize()
             .background(VoidBlack)
     ) {
-        // 1. Full-Bleed Cinema Hero with p2 Pink/Amber Aura Bleed (Board 1 Center Phone top!)
+        // 1. Full-Bleed Cinema Hero
         item {
             Box(
                 modifier = Modifier
@@ -185,7 +232,6 @@ fun DetailScreen(
                     .height(276.dp)
                     .drawWithContent {
                         drawContent()
-                        // Signature p2 pink-tangerine aura glow at bottom-right + smooth fade into VoidBlack
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
@@ -228,7 +274,6 @@ fun DetailScreen(
                     )
                 }
 
-                // Floating top bar
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -248,7 +293,6 @@ fun DetailScreen(
                     }
                 }
 
-                // Bottom-left title + status pill overlay
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
@@ -327,7 +371,7 @@ fun DetailScreen(
                                         .clip(CircleShape)
                                         .background(if (sel) Color.White else CardDark)
                                         .clickable {
-                                            onUpdateMedia(item.copy(watchStatus = st))
+                                            onUpdateMedia(item.copy(watchStatus = st), false)
                                             showStatusMenu = false
                                         }
                                         .padding(horizontal = 11.dp, vertical = 5.dp)
@@ -345,7 +389,54 @@ fun DetailScreen(
             }
         }
 
-        // 2. TV Show Season Capsule Track + Glowing Drag-to-Select Matrix (Board 1 Center Phone middle!)
+        // Optional Movie Watch Date selector when Movie is marked COMPLETED
+        if (item.mediaType == MediaType.MOVIE && item.watchStatus == WatchStatus.COMPLETED) {
+            item {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(CardDark)
+                        .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(20.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        text = if (item.completedDate != null) "观影日期：${item.completedDate}" else "观影日期：以前看过 (不记日期)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(CardElevated)
+                            .clickable { showMovieDatePicker = true }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text("选日期", style = MaterialTheme.typography.labelSmall, color = AuraLime)
+                    }
+                    if (item.completedDate != null) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(CardElevated)
+                                .clickable {
+                                    onUpdateMedia(item.copy(completedDate = null), true)
+                                }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text("不记日期", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+        }
+
+        // 2. TV Show Season Track + Date Log Mode Selector + Drag-to-Select Matrix
         if (item.mediaType == MediaType.TV_SHOW) {
             item {
                 Column(
@@ -357,7 +448,7 @@ fun DetailScreen(
                         .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(28.dp))
                         .padding(16.dp)
                 ) {
-                    // Pill track for S1 / S2 / S3 ... + "+季"
+                    // Season selector track
                     LazyRow(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -405,22 +496,131 @@ fun DetailScreen(
                         }
                     }
 
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(12.dp))
 
-                    // Episode Grid!
+                    // NEW: 3-way Watch Date Mode Selector (今日打卡 / 以前看过·不记日期 / 补卡选日期)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        DateModeChip(
+                            label = "今日打卡",
+                            icon = Icons.Rounded.Today,
+                            selected = dateLogMode == EpisodeDateLogMode.TODAY,
+                            activeColor = BentoMint,
+                            onClick = { dateLogMode = EpisodeDateLogMode.TODAY },
+                            modifier = Modifier.weight(1f)
+                        )
+                        DateModeChip(
+                            label = "以前看过",
+                            icon = Icons.Rounded.History,
+                            selected = dateLogMode == EpisodeDateLogMode.UNDATED,
+                            activeColor = AuraLime,
+                            onClick = { dateLogMode = EpisodeDateLogMode.UNDATED },
+                            modifier = Modifier.weight(1f)
+                        )
+                        DateModeChip(
+                            label = if (dateLogMode == EpisodeDateLogMode.CUSTOM_DATE) {
+                                customLogDate.toString().substring(5) // MM-DD
+                            } else {
+                                "指定日期"
+                            },
+                            icon = Icons.Rounded.CalendarMonth,
+                            selected = dateLogMode == EpisodeDateLogMode.CUSTOM_DATE,
+                            activeColor = AuraCoral,
+                            onClick = {
+                                dateLogMode = EpisodeDateLogMode.CUSTOM_DATE
+                                showEpisodeDatePicker = true
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Spacer(Modifier.height(6.dp))
+
+                    // Contextual explanation + 1-tap retroactive batch fix if episodes already marked!
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = when (dateLogMode) {
+                                EpisodeDateLogMode.TODAY -> "当前点选将计入今日观影月历"
+                                EpisodeDateLogMode.UNDATED -> "只算已看进度，不计入任何日期（深灰绿框圆圈）"
+                                EpisodeDateLogMode.CUSTOM_DATE -> "当前点选将补记到 $customLogDate（点上方可换日期）"
+                            },
+                            fontSize = 11.sp,
+                            color = TextMuted,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    if (dateLogMode == EpisodeDateLogMode.UNDATED && datedInCurrentSeasonCount > 0 && currentSeason != null) {
+                        Spacer(Modifier.height(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(AuraLime.copy(alpha = 0.14f))
+                                .border(1.dp, AuraLime.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                .clickable {
+                                    onConvertSeasonWatchedDate(currentSeason.seasonNumber, null)
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "一键把本季已标日期的 $datedInCurrentSeasonCount 集全部改为「以前看过(不记日期)」",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AuraLime
+                            )
+                        }
+                    } else if (dateLogMode == EpisodeDateLogMode.CUSTOM_DATE &&
+                        watchedInCurrentSeason.isNotEmpty() &&
+                        highlightedTargetEpisodes.size < watchedInCurrentSeason.size &&
+                        currentSeason != null
+                    ) {
+                        Spacer(Modifier.height(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(AuraCoral.copy(alpha = 0.14f))
+                                .border(1.dp, AuraCoral.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                .clickable {
+                                    onConvertSeasonWatchedDate(currentSeason.seasonNumber, customLogDate)
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "一键把本季已看 ${watchedInCurrentSeason.size} 集全部改到 $customLogDate",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AuraCoral
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+
                     if (currentSeason != null) {
                         EpisodeDragGrid(
                             episodeCount = currentSeason.episodeCount,
                             watchedEpisodes = watchedInCurrentSeason,
+                            undatedWatchedEpisodes = undatedInCurrentSeason,
+                            highlightedDateEpisodes = highlightedTargetEpisodes,
+                            dateAssignMode = dateLogMode != EpisodeDateLogMode.TODAY,
                             directDragMode = directDragMode,
                             onBatchSetWatched = { eps, watched ->
-                                onBatchSetEpisodes(currentSeason.seasonNumber, eps, watched)
+                                onBatchSetEpisodes(
+                                    currentSeason.seasonNumber,
+                                    eps,
+                                    watched,
+                                    activeTargetDate
+                                )
                             }
                         )
 
                         Spacer(Modifier.height(14.dp))
 
-                        // Subtle utility bar at bottom of Episode Card
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -434,7 +634,6 @@ fun DetailScreen(
                             )
                             Spacer(Modifier.weight(1f))
 
-                            // Direct swipe toggle
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
@@ -464,7 +663,12 @@ fun DetailScreen(
                                     .background(CardElevated)
                                     .clickable {
                                         val all = (1..currentSeason.episodeCount).toSet()
-                                        onBatchSetEpisodes(currentSeason.seasonNumber, all, !allWatched)
+                                        onBatchSetEpisodes(
+                                            currentSeason.seasonNumber,
+                                            all,
+                                            !allWatched,
+                                            activeTargetDate
+                                        )
                                     }
                                     .padding(horizontal = 10.dp, vertical = 5.dp)
                             ) {
@@ -490,7 +694,7 @@ fun DetailScreen(
             }
         }
 
-        // 3. 3D Glowing Nano Banana Star Mood Cards Row (Board 1 Center Phone bottom!)
+        // 3. 3D Glowing Nano Banana Star Mood Cards Row
         item {
             Spacer(Modifier.height(14.dp))
             Row(
@@ -514,7 +718,7 @@ fun DetailScreen(
                             )
                             .clickable {
                                 val nextMood = if (selected) "" else star.moodLabel
-                                onUpdateMedia(item.copy(moodTag = nextMood))
+                                onUpdateMedia(item.copy(moodTag = nextMood), false)
                             }
                             .padding(vertical = 10.dp, horizontal = 4.dp)
                     ) {
@@ -581,13 +785,69 @@ fun DetailScreen(
                 note = note,
                 imagePaths = storageHelper.parseImagePaths(note.imagePaths),
                 onImageClick = { fullScreenImagePath = it },
-                onDelete = { onDeleteNote(note.id) },
+                onEdit = { editingNote = note },
+                onRequestDelete = { notePendingDelete = note },
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
             )
         }
     }
 
-    // Dialogs
+    // Episode Custom Backdate Picker
+    if (showEpisodeDatePicker) {
+        val initialMillis = remember(customLogDate) {
+            customLogDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        }
+        val pickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+        DatePickerDialog(
+            onDismissRequest = { showEpisodeDatePicker = false },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pickerState.selectedDateMillis?.let { millis ->
+                            customLogDate = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
+                            dateLogMode = EpisodeDateLogMode.CUSTOM_DATE
+                        }
+                        showEpisodeDatePicker = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = InkDark)
+                ) { Text("确定日期") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEpisodeDatePicker = false }) { Text("取消", color = TextSecondary) }
+            }
+        ) {
+            DatePicker(state = pickerState)
+        }
+    }
+
+    // Movie Completed Date Picker
+    if (showMovieDatePicker) {
+        val curDate = item.completedDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: LocalDate.now()
+        val pickerState = rememberDatePickerState(
+            initialSelectedDateMillis = curDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        )
+        DatePickerDialog(
+            onDismissRequest = { showMovieDatePicker = false },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pickerState.selectedDateMillis?.let { millis ->
+                            val picked = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
+                            onUpdateMedia(item.copy(completedDate = picked.toString()), true)
+                        }
+                        showMovieDatePicker = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = InkDark)
+                ) { Text("确定") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMovieDatePicker = false }) { Text("取消", color = TextSecondary) }
+            }
+        ) {
+            DatePicker(state = pickerState)
+        }
+    }
+
     if (showAddSeasonDialog) {
         var epCountText by remember { mutableStateOf((currentSeason?.episodeCount ?: 24).toString()) }
         AlertDialog(
@@ -698,7 +958,7 @@ fun DetailScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        onUpdateMedia(item.copy(overallReview = reviewText.trim(), rating = ratingVal))
+                        onUpdateMedia(item.copy(overallReview = reviewText.trim(), rating = ratingVal), false)
                         showReviewDialog = false
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = InkDark)
@@ -710,16 +970,61 @@ fun DetailScreen(
         )
     }
 
+    // Add New Diary Note
     if (showAddNoteDialog) {
         AddNoteDialog(
             isTvShow = item.mediaType == MediaType.TV_SHOW,
             defaultSeason = selectedSeasonNumber,
             defaultEpisode = watchedInCurrentSeason.maxOrNull(),
+            initialNote = null,
             storageHelper = storageHelper,
             onDismiss = { showAddNoteDialog = false },
             onSave = { content, seasonNum, epNum, images ->
                 onAddNote(content, seasonNum, epNum, images)
                 showAddNoteDialog = false
+            }
+        )
+    }
+
+    // Edit Existing Diary Note
+    editingNote?.let { targetNote ->
+        AddNoteDialog(
+            isTvShow = item.mediaType == MediaType.TV_SHOW,
+            defaultSeason = targetNote.seasonNumber ?: selectedSeasonNumber,
+            defaultEpisode = targetNote.episodeNumber,
+            initialNote = targetNote,
+            storageHelper = storageHelper,
+            onDismiss = { editingNote = null },
+            onSave = { content, seasonNum, epNum, images ->
+                onUpdateNote(targetNote, content, seasonNum, epNum, images)
+                editingNote = null
+            }
+        )
+    }
+
+    // Mandatory Confirmation Dialog before Deleting a Diary Note!
+    notePendingDelete?.let { noteToDelete ->
+        AlertDialog(
+            onDismissRequest = { notePendingDelete = null },
+            containerColor = CardDark,
+            title = { Text("确认删除这条想法？", color = TextPrimary) },
+            text = {
+                Text(
+                    text = "删除后这条碎碎念与附带的剧照记录将无法恢复。",
+                    color = TextSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteNote(noteToDelete.id)
+                        notePendingDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = AuraCoral, contentColor = InkDark)
+                ) { Text("确认删除", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { notePendingDelete = null }) { Text("保留", color = TextPrimary) }
             }
         )
     }
@@ -770,6 +1075,41 @@ fun DetailScreen(
 }
 
 @Composable
+private fun DateModeChip(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    activeColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) activeColor else CardElevated)
+            .clickable { onClick() }
+            .padding(horizontal = 8.dp, vertical = 7.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (selected) InkDark else TextSecondary,
+            modifier = Modifier.size(13.dp)
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.Black else FontWeight.Medium,
+            color = if (selected) InkDark else TextSecondary,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
 private fun FrostedCircleIconButton(
     onClick: () -> Unit,
     content: @Composable () -> Unit
@@ -792,9 +1132,12 @@ private fun DiaryNoteCard(
     note: DiaryNoteEntity,
     imagePaths: List<String>,
     onImageClick: (String) -> Unit,
-    onDelete: () -> Unit,
+    onEdit: () -> Unit,
+    onRequestDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var menuExpanded by remember { mutableStateOf(false) }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -823,15 +1166,52 @@ private fun DiaryNoteCard(
                 MonoMetricPill(text = epLabel, accent = AuraCoral)
             }
             Spacer(Modifier.weight(1f))
-            Icon(
-                imageVector = Icons.Rounded.Close,
-                contentDescription = "删除碎碎念",
-                tint = TextMuted,
-                modifier = Modifier
-                    .size(16.dp)
-                    .clickable { onDelete() }
-            )
+
+            // Safe More (...) menu instead of instant-delete X!
+            Box {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .clickable { menuExpanded = true }
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreHoriz,
+                        contentDescription = "更多操作",
+                        tint = TextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                    modifier = Modifier.background(CardElevated)
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("编辑想法", color = TextPrimary) },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.Edit, contentDescription = null, tint = AuraCyan, modifier = Modifier.size(16.dp))
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onEdit()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("删除想法", color = AuraCoral) },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.Delete, contentDescription = null, tint = AuraCoral, modifier = Modifier.size(16.dp))
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onRequestDelete()
+                        }
+                    )
+                }
+            }
         }
+
         if (note.content.isNotBlank()) {
             Spacer(Modifier.height(8.dp))
             Text(
@@ -855,16 +1235,33 @@ fun AddNoteDialog(
     isTvShow: Boolean,
     defaultSeason: Int,
     defaultEpisode: Int?,
+    initialNote: DiaryNoteEntity? = null,
     storageHelper: MediaStorageHelper,
     onDismiss: () -> Unit,
     onSave: (content: String, seasonNumber: Int?, episodeNumber: Int?, imagePaths: List<String>) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    var content by remember { mutableStateOf("") }
-    var linkEpisode by remember { mutableStateOf(isTvShow && defaultEpisode != null) }
-    var seasonText by remember { mutableStateOf(defaultSeason.toString()) }
-    var episodeText by remember { mutableStateOf((defaultEpisode ?: 1).toString()) }
-    val pickedImages = remember { mutableStateListOf<String>() }
+    val isEdit = initialNote != null
+    var content by remember(initialNote?.id) { mutableStateOf(initialNote?.content ?: "") }
+    var linkEpisode by remember(initialNote?.id) {
+        mutableStateOf(
+            if (isEdit) initialNote?.seasonNumber != null
+            else (isTvShow && defaultEpisode != null)
+        )
+    }
+    var seasonText by remember(initialNote?.id) {
+        mutableStateOf((initialNote?.seasonNumber ?: defaultSeason).toString())
+    }
+    var episodeText by remember(initialNote?.id) {
+        mutableStateOf((initialNote?.episodeNumber ?: defaultEpisode ?: 1).toString())
+    }
+    val pickedImages = remember(initialNote?.id) {
+        mutableStateListOf<String>().apply {
+            if (initialNote != null) {
+                addAll(storageHelper.parseImagePaths(initialNote.imagePaths))
+            }
+        }
+    }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 6)
@@ -881,7 +1278,7 @@ fun AddNoteDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = CardDark,
-        title = { Text("冲印一条观影碎碎念", color = TextPrimary) },
+        title = { Text(if (isEdit) "编辑观影碎碎念" else "冲印一条观影碎碎念", color = TextPrimary) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (isTvShow) {
@@ -954,7 +1351,7 @@ fun AddNoteDialog(
                     Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, tint = AuraLime, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = if (pickedImages.isEmpty()) "贴剧照截图（自动冲印进 35mm 胶片卷）" else "已选 ${pickedImages.size} 张剧照",
+                        text = if (pickedImages.isEmpty()) "贴剧照截图（自动冲印进 35mm 胶片卷）" else "已选 ${pickedImages.size} 张剧照（轻点缩略图可移除）",
                         style = MaterialTheme.typography.labelMedium,
                         color = TextPrimary
                     )
@@ -996,7 +1393,7 @@ fun AddNoteDialog(
             ) {
                 Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("发布")
+                Text(if (isEdit) "保存修改" else "发布")
             }
         },
         dismissButton = {
