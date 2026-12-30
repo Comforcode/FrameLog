@@ -51,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -78,6 +79,7 @@ import com.framelog.app.ui.theme.TextMuted
 import com.framelog.app.ui.theme.TextPrimary
 import com.framelog.app.ui.theme.TextSecondary
 import com.framelog.app.ui.theme.VoidBlack
+import com.framelog.app.ui.theme.accentForIndex
 import kotlinx.coroutines.flow.Flow
 import java.io.File
 import java.time.LocalDate
@@ -565,6 +567,50 @@ private fun LogExistingMediaOnDateDialog(
 }
 
 @Composable
+private fun PokerCardPosterSurface(
+    posterPath: String,
+    title: String,
+    accentIndex: Int,
+    scrimAlpha: Float,
+    modifier: Modifier = Modifier
+) {
+    Box(modifier = modifier) {
+        if (posterPath.isNotBlank()) {
+            val model: Any = if (posterPath.startsWith("http://") || posterPath.startsWith("https://")) {
+                posterPath
+            } else {
+                File(posterPath).takeIf { it.exists() } ?: posterPath
+            }
+            AsyncImage(
+                model = model,
+                contentDescription = title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            if (scrimAlpha > 0f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = scrimAlpha))
+                )
+            }
+        } else {
+            val c1 = accentForIndex(accentIndex)
+            val c2 = accentForIndex(accentIndex + 2)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.linearGradient(
+                            listOf(c1.copy(alpha = 0.65f), c2.copy(alpha = 0.36f), CardDark)
+                        )
+                    )
+            )
+        }
+    }
+}
+
+@Composable
 private fun PosterCalendarCell(
     dayNumber: Int,
     activity: CalendarDayActivity?,
@@ -573,61 +619,169 @@ private fun PosterCalendarCell(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(10.dp)
+    val singleShape = RoundedCornerShape(10.dp)
+    val pokerShape = RoundedCornerShape(8.dp)
+    val isMultiShow = activity != null && activity.distinctMediaCount >= 2 && activity.stackedCards.size >= 2
 
     Box(modifier = modifier.clickable { onClick() }) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clip(shape)
-                .background(if (activity != null) CardElevated else Color(0xFF111115))
-                .then(
-                    when {
-                        isSelected -> Modifier.border(2.dp, Color.White, shape)
-                        isToday -> Modifier.border(1.5.dp, AuraLime, shape)
-                        else -> Modifier
+        if (isMultiShow && activity != null) {
+            // Style A: Fanned Poker Card Stack (错落扑克牌叠放) for 2+ distinct movies/shows on the same day!
+            val cards = activity.stackedCards
+
+            // Optional 3rd back-most card
+            if (cards.size >= 3) {
+                val card3 = cards[2]
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(2.dp)
+                        .graphicsLayer {
+                            rotationZ = 10f
+                            translationX = 3.dp.toPx()
+                            translationY = (-2).dp.toPx()
+                        }
+                        .clip(pokerShape)
+                        .background(CardElevated)
+                        .border(0.9.dp, Color.White.copy(alpha = 0.36f), pokerShape)
+                ) {
+                    PokerCardPosterSurface(
+                        posterPath = card3.posterPath,
+                        title = card3.title,
+                        accentIndex = card3.accentIndex + 4,
+                        scrimAlpha = 0.16f,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+
+            // 2nd tilted poker card peeking out behind primary
+            val card2 = cards[1]
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(2.dp)
+                    .graphicsLayer {
+                        rotationZ = 6f
+                        translationX = 2.dp.toPx()
+                        translationY = (-1).dp.toPx()
                     }
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            if (activity != null && activity.primaryPosterPath.isNotBlank()) {
-                val model: Any = File(activity.primaryPosterPath).takeIf { it.exists() }
-                    ?: activity.primaryPosterPath
-                AsyncImage(
-                    model = model,
-                    contentDescription = activity.primaryTitle,
-                    contentScale = ContentScale.Crop,
+                    .clip(pokerShape)
+                    .background(CardElevated)
+                    .border(1.dp, Color.White.copy(alpha = 0.55f), pokerShape)
+            ) {
+                PokerCardPosterSurface(
+                    posterPath = card2.posterPath,
+                    title = card2.title,
+                    accentIndex = card2.accentIndex + 2,
+                    scrimAlpha = 0.14f,
                     modifier = Modifier.fillMaxSize()
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.36f))
-                )
-            } else if (activity != null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.linearGradient(
-                                listOf(AuraViolet.copy(alpha = 0.48f), AuraCoral.copy(alpha = 0.38f))
-                            )
-                        )
                 )
             }
 
-            Text(
-                text = dayNumber.toString(),
-                fontFamily = MonoFont,
-                fontWeight = if (activity != null || isSelected) FontWeight.Black else FontWeight.Medium,
-                fontSize = 13.sp,
-                color = when {
-                    isSelected && activity == null -> Color.White
-                    activity != null -> AuraCoral
-                    isToday -> AuraLime
-                    else -> TextMuted
+            // Front primary poker card tilted slightly left
+            val card1 = cards[0]
+            val frontBorderColor = when {
+                isSelected -> Color.White
+                isToday -> AuraLime
+                else -> VoidBlack
+            }
+            val frontBorderWidth = if (isSelected) 2.dp else 1.5.dp
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(2.dp)
+                    .graphicsLayer {
+                        rotationZ = -4f
+                        translationX = (-1.5).dp.toPx()
+                        translationY = 1.dp.toPx()
+                    }
+                    .clip(pokerShape)
+                    .background(CardElevated)
+                    .border(frontBorderWidth, frontBorderColor, pokerShape),
+                contentAlignment = Alignment.Center
+            ) {
+                PokerCardPosterSurface(
+                    posterPath = card1.posterPath,
+                    title = card1.title,
+                    accentIndex = card1.accentIndex,
+                    scrimAlpha = 0.38f,
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                if (!isSelected && !isToday) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .border(0.7.dp, Color.White.copy(alpha = 0.28f), pokerShape)
+                    )
                 }
-            )
+
+                Text(
+                    text = dayNumber.toString(),
+                    fontFamily = MonoFont,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 12.sp,
+                    color = AuraCoral
+                )
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 2.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.70f))
+                        .padding(horizontal = 4.dp, vertical = 0.5.dp)
+                ) {
+                    Text(
+                        text = "${activity.distinctMediaCount}部",
+                        fontFamily = MonoFont,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 7.sp,
+                        lineHeight = 8.sp,
+                        color = Color.White.copy(alpha = 0.92f)
+                    )
+                }
+            }
+        } else {
+            // Single-show (or empty) clean full-bleed tile
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(singleShape)
+                    .background(if (activity != null) CardElevated else Color(0xFF111115))
+                    .then(
+                        when {
+                            isSelected -> Modifier.border(2.dp, Color.White, singleShape)
+                            isToday -> Modifier.border(1.5.dp, AuraLime, singleShape)
+                            else -> Modifier
+                        }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                if (activity != null) {
+                    PokerCardPosterSurface(
+                        posterPath = activity.primaryPosterPath,
+                        title = activity.primaryTitle,
+                        accentIndex = activity.primaryAccentIndex,
+                        scrimAlpha = 0.36f,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                Text(
+                    text = dayNumber.toString(),
+                    fontFamily = MonoFont,
+                    fontWeight = if (activity != null || isSelected) FontWeight.Black else FontWeight.Medium,
+                    fontSize = 13.sp,
+                    color = when {
+                        isSelected && activity == null -> Color.White
+                        activity != null -> AuraCoral
+                        isToday -> AuraLime
+                        else -> TextMuted
+                    }
+                )
+            }
         }
 
         if (activity != null && activity.totalCount >= 1) {

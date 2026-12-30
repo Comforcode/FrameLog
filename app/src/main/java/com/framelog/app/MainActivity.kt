@@ -167,7 +167,10 @@ private fun FrameLogRoot(app: FrameLogApplication) {
             }
 
             composable(MainTab.SPECTRUM.route) {
-                SpectrumStatsScreen(stats = stats)
+                SpectrumStatsScreen(
+                    stats = stats,
+                    onOpenMedia = { id -> navController.navigate("detail/$id") }
+                )
             }
 
             composable(MainTab.FILM_ROLL.route) {

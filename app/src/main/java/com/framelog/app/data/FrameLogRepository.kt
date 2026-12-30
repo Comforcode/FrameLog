@@ -90,12 +90,21 @@ data class MediaDetailData(
             ?.let { it.seasonNumber to it.episodeNumber }
 }
 
+data class CalendarCardVisual(
+    val mediaId: Long,
+    val title: String,
+    val posterPath: String,
+    val accentIndex: Int
+)
+
 data class CalendarDayActivity(
     val date: LocalDate,
     val totalCount: Int,
     val primaryPosterPath: String,
     val primaryTitle: String,
     val primaryAccentIndex: Int,
+    val distinctMediaCount: Int = 1,
+    val stackedCards: List<CalendarCardVisual> = emptyList(),
     val entries: List<CalendarLogEntry>,
     val notes: List<DiaryNoteWithMedia>
 )
@@ -122,6 +131,14 @@ data class SpectrumSlice(
     val colorHex: Long
 )
 
+data class EpisodeMoodHighlight(
+    val mediaId: Long,
+    val mediaTitle: String,
+    val code: String,
+    val moodLabel: String,
+    val colorHex: Long
+)
+
 data class WatchStats(
     val totalMoviesCompleted: Int,
     val totalShowsCount: Int,
@@ -136,7 +153,17 @@ data class WatchStats(
     val spectrumSlices: List<SpectrumSlice>,
     val isUsingMoodSpectrum: Boolean,
     val totalMoodStarCount: Int,
-    val completionPercent: Int
+    val completionPercent: Int,
+    // v1.5.0 Concept B: Separated magnitude tiers (Whole Works / Seasons / Episodes)
+    val workSpectrumSlices: List<SpectrumSlice> = emptyList(),
+    val workStarCount: Int = 0,
+    val hasWorkMoods: Boolean = false,
+    val seasonSpectrumSlices: List<SpectrumSlice> = emptyList(),
+    val seasonStarCount: Int = 0,
+    val dominantSeasonMood: String = "",
+    val episodeSpectrumSlices: List<SpectrumSlice> = emptyList(),
+    val episodeStarCount: Int = 0,
+    val episodeHighlights: List<EpisodeMoodHighlight> = emptyList()
 )
 
 class FrameLogRepository(private val db: FrameLogDatabase) {
@@ -337,7 +364,31 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
                     )
                 }
 
-                val primaryEntry = entries.maxByOrNull { it.episodeCount }
+                val sortedEntries = entries.sortedByDescending { it.episodeCount }
+                val distinctWatchedMediaIds = sortedEntries.map { it.mediaId }.distinct()
+                val stackedCards = if (distinctWatchedMediaIds.isNotEmpty()) {
+                    distinctWatchedMediaIds.take(3).mapNotNull { id ->
+                        val m = mediaMap[id] ?: return@mapNotNull null
+                        CalendarCardVisual(
+                            mediaId = m.id,
+                            title = m.title,
+                            posterPath = m.posterPath,
+                            accentIndex = m.accentColorIndex
+                        )
+                    }
+                } else {
+                    dayNotes.map { it.note.mediaId }.distinct().take(3).mapNotNull { id ->
+                        val m = mediaMap[id] ?: return@mapNotNull null
+                        CalendarCardVisual(
+                            mediaId = m.id,
+                            title = m.title,
+                            posterPath = m.posterPath,
+                            accentIndex = m.accentColorIndex
+                        )
+                    }
+                }
+
+                val primaryEntry = sortedEntries.firstOrNull()
                 val primaryMedia = primaryEntry?.let { mediaMap[it.mediaId] }
                     ?: dayNotes.firstOrNull()?.let { mediaMap[it.note.mediaId] }
 
@@ -349,7 +400,9 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
                     primaryPosterPath = primaryMedia?.posterPath ?: "",
                     primaryTitle = primaryMedia?.title ?: "",
                     primaryAccentIndex = primaryMedia?.accentColorIndex ?: 0,
-                    entries = entries,
+                    distinctMediaCount = distinctWatchedMediaIds.size.coerceAtLeast(if (stackedCards.isNotEmpty()) 1 else 0),
+                    stackedCards = stackedCards,
+                    entries = sortedEntries,
                     notes = dayNotes
                 )
             }
@@ -386,27 +439,21 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
                 }
             }
 
-            // Aggregate ALL 3 tiers of 3D mood stars: Media-level + Season-level + Episode-level!
-            val allStarTags = buildList {
-                items.forEach { if (it.moodTag.isNotBlank()) add(it.moodTag) }
-                seasons.forEach { if (it.moodTag.isNotBlank()) add(it.moodTag) }
-                episodes.forEach { if (it.moodTag.isNotBlank()) add(it.moodTag) }
-            }
+            val mediaMap = items.associateBy { it.id }
 
-            val moodEntries = allStarTags
-                .groupingBy { it }
-                .eachCount()
-                .entries
-                .sortedByDescending { it.value }
-                .take(6)
-
-            val hasMoods = moodEntries.isNotEmpty()
-            val slices: List<SpectrumSlice> = if (hasMoods) {
-                val sum = moodEntries.sumOf { it.value }.coerceAtLeast(1)
-                val rawPcts = moodEntries.map { (it.value * 100f / sum).toInt() }.toMutableList()
+            fun buildMoodSlices(tags: List<String>, limit: Int = 6): List<SpectrumSlice> {
+                val entries = tags
+                    .groupingBy { it }
+                    .eachCount()
+                    .entries
+                    .sortedByDescending { it.value }
+                    .take(limit)
+                if (entries.isEmpty()) return emptyList()
+                val sum = entries.sumOf { it.value }.coerceAtLeast(1)
+                val rawPcts = entries.map { (it.value * 100f / sum).toInt() }.toMutableList()
                 val diff = 100 - rawPcts.sum()
                 if (rawPcts.isNotEmpty()) rawPcts[0] = (rawPcts[0] + diff).coerceAtLeast(1)
-                moodEntries.mapIndexed { idx, entry ->
+                return entries.mapIndexed { idx, entry ->
                     val starColor = NanoStarStyle.fromMood(entry.key)?.colorHex ?: 0xFFE2F868
                     SpectrumSlice(
                         label = entry.key,
@@ -414,6 +461,13 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
                         colorHex = starColor
                     )
                 }
+            }
+
+            // Tier 1: Whole-Work mood tags (1 movie or full series = 1 vote)
+            val workMoodTags = items.mapNotNull { it.moodTag.takeIf(String::isNotBlank) }
+            val hasWorkMoods = workMoodTags.isNotEmpty()
+            val workSlices: List<SpectrumSlice> = if (hasWorkMoods) {
+                buildMoodSlices(workMoodTags)
             } else if (items.isNotEmpty()) {
                 val statusPairs = listOf(
                     Triple("在看", items.count { it.watchStatus == WatchStatus.WATCHING }, 0xFFFF9A3C),
@@ -430,11 +484,41 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
                 }
             } else {
                 listOf(
-                    SpectrumSlice("上头", 52, 0xFFFF9A3C),
-                    SpectrumSlice("神作", 32, 0xFF62D8FF),
+                    SpectrumSlice("神作", 58, 0xFF62D8FF),
+                    SpectrumSlice("上头", 26, 0xFFFF9A3C),
                     SpectrumSlice("治愈", 16, 0xFFC77DFF)
                 )
             }
+
+            // Tier 2: Season-level mood tags (1 season = 1 vote)
+            val validSeasonMoodTags = seasons
+                .filter { it.moodTag.isNotBlank() && it.mediaId in mediaMap }
+                .map { it.moodTag }
+            val seasonSlices = buildMoodSlices(validSeasonMoodTags, limit = 4)
+            val dominantSeasonMood = seasonSlices.firstOrNull()?.label ?: ""
+
+            // Tier 3: Episode-level mood tags (1 episode = 1 vote + highlighted episodes)
+            val starredEpisodes = episodes
+                .filter { it.moodTag.isNotBlank() && it.mediaId in mediaMap }
+                .sortedWith(
+                    compareByDescending<EpisodeProgressEntity> { it.watchedAt ?: 0L }
+                        .thenByDescending { it.id }
+                )
+            val episodeMoodTags = starredEpisodes.map { it.moodTag }
+            val episodeSlices = buildMoodSlices(episodeMoodTags, limit = 5)
+            val episodeHighlights = starredEpisodes.take(6).mapNotNull { ep ->
+                val media = mediaMap[ep.mediaId] ?: return@mapNotNull null
+                val starColor = NanoStarStyle.fromMood(ep.moodTag)?.colorHex ?: 0xFFE2F868
+                EpisodeMoodHighlight(
+                    mediaId = media.id,
+                    mediaTitle = media.title,
+                    code = "S%02dE%02d".format(ep.seasonNumber, ep.episodeNumber),
+                    moodLabel = ep.moodTag,
+                    colorHex = starColor
+                )
+            }
+
+            val totalStarCount = workMoodTags.size + validSeasonMoodTags.size + episodeMoodTags.size
 
             val totalPlannedEps = seasons.sumOf { it.episodeCount } + items.count { it.mediaType == MediaType.MOVIE }
             val totalDoneUnits = watchedEps.size + items.count { it.mediaType == MediaType.MOVIE && it.watchStatus == WatchStatus.COMPLETED }
@@ -455,10 +539,19 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
                 totalNotesCount = notes.size,
                 bestDayEpisodeCount = bestDay,
                 weekdayCounts = weekBuckets.toList(),
-                spectrumSlices = slices,
-                isUsingMoodSpectrum = hasMoods,
-                totalMoodStarCount = allStarTags.size,
-                completionPercent = completionPct
+                spectrumSlices = workSlices,
+                isUsingMoodSpectrum = hasWorkMoods,
+                totalMoodStarCount = totalStarCount,
+                completionPercent = completionPct,
+                workSpectrumSlices = workSlices,
+                workStarCount = workMoodTags.size,
+                hasWorkMoods = hasWorkMoods,
+                seasonSpectrumSlices = seasonSlices,
+                seasonStarCount = validSeasonMoodTags.size,
+                dominantSeasonMood = dominantSeasonMood,
+                episodeSpectrumSlices = episodeSlices,
+                episodeStarCount = episodeMoodTags.size,
+                episodeHighlights = episodeHighlights
             )
         }
     }
