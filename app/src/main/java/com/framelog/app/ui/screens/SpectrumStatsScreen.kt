@@ -36,8 +36,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -81,14 +84,18 @@ import kotlin.math.sin
 
 private val WeekdayLabels = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
+private enum class SpectrumMediumTab {
+    TV_SERIES,
+    MOVIES,
+    ALL
+}
+
 /**
- * Screen 05 (v1.5.1 Concept B):
- * Magnitude-Matched Bento Spectrum Gallery!
- * - Top Hero Card: Full-bleed p2 silky aura gradient + Swiss geometric crosshair reticle for Whole Works (1 work = 1 vote).
- * - Middle Dual Bento Cards:
- *     Left  -> Season Impressions (Nano Banana 3D matte-frosted 4-point star dynamically tinted via 2D radial Gaussian area-calibrated mesh + rounded capsule bars).
- *     Right -> Episode Highlights (p3 cyber-funk pixel-dot matrix spectrum + clickable starred episode chips).
- * - Bottom Card: p7 Weekly Binge Capsule Pillars & Overall Completion Ring.
+ * Screen 05 (v1.6.0 Concept B + Movie / TV Series Switcher):
+ * Magnitude-Matched Bento Spectrum Gallery with 1-tap switching between:
+ * - 电视剧 (TV Series): Whole-Show p2 Aura + Season 3D Proportional Star + Episode p3 Pixel Matrix
+ * - 电影 (Movies): Movie p2 Aura + Movie 3D Proportional Star + Movie Highlights p3 Pixel Matrix
+ * - 全部 (All): Combined Whole-Works p2 Aura + Side-by-side TV vs Movie 3D Proportional Stars
  */
 @Composable
 fun SpectrumStatsScreen(
@@ -96,6 +103,27 @@ fun SpectrumStatsScreen(
     onOpenMedia: (Long) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    var selectedTab by remember {
+        mutableStateOf(
+            if (stats.totalMoviesCount > 0 && stats.totalShowsCount == 0) {
+                SpectrumMediumTab.MOVIES
+            } else {
+                SpectrumMediumTab.TV_SERIES
+            }
+        )
+    }
+    var hasAutoPickedTab by remember { mutableStateOf(false) }
+    LaunchedEffect(stats.totalMoviesCount, stats.totalShowsCount, stats.hasMovieMoods, stats.hasTvWorkMoods) {
+        if (!hasAutoPickedTab && (stats.totalMoviesCount > 0 || stats.totalShowsCount > 0)) {
+            hasAutoPickedTab = true
+            selectedTab = when {
+                stats.totalMoviesCount > 0 && stats.totalShowsCount == 0 -> SpectrumMediumTab.MOVIES
+                stats.hasMovieMoods && !stats.hasTvWorkMoods && stats.seasonStarCount == 0 -> SpectrumMediumTab.MOVIES
+                else -> SpectrumMediumTab.TV_SERIES
+            }
+        }
+    }
+
     val infiniteTransition = rememberInfiniteTransition(label = "bentoSpectrum")
     val driftPhase by infiniteTransition.animateFloat(
         initialValue = 0f,
@@ -117,55 +145,218 @@ fun SpectrumStatsScreen(
     )
 
     LazyColumn(
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 108.dp),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 108.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = modifier
             .fillMaxSize()
             .background(VoidBlack)
     ) {
-        // 1. Macro Tier: Whole-Works Full-Bleed p2 Aura Mesh Card
+        // 0. Top Segmented Switcher: 电视剧 | 电影 | 全部
         item {
-            val workSlices = stats.workSpectrumSlices.ifEmpty { stats.spectrumSlices }
-            WorksAuraHeroCard(
-                slices = workSlices,
-                workStarCount = stats.workStarCount,
-                hasWorkMoods = stats.hasWorkMoods,
-                thisMonthEpisodes = stats.thisMonthEpisodes,
-                driftPhase = driftPhase
+            SpectrumMediumSwitcher(
+                selectedTab = selectedTab,
+                tvCount = stats.totalShowsCount,
+                movieCount = stats.totalMoviesCount,
+                onSelectTab = { selectedTab = it }
             )
         }
 
-        // 2. Meso & Micro Tiers: Side-by-Side Dual Bento Cards (Seasons + Episodes)
+        // 1. Macro Tier: Full-Bleed p2 Aura Mesh Card for active tab
+        item {
+            when (selectedTab) {
+                SpectrumMediumTab.TV_SERIES -> {
+                    val tvSlices = stats.tvWorkSpectrumSlices.ifEmpty { stats.spectrumSlices }
+                    val badge = if (stats.hasTvWorkMoods) {
+                        "${stats.tvWorkStarCount} 部剧星标 · 本月${stats.thisMonthEpisodes}集"
+                    } else {
+                        "共${stats.totalShowsCount}部剧 · 本月${stats.thisMonthEpisodes}集"
+                    }
+                    WorksAuraHeroCard(
+                        headerTitle = "电视剧光谱 · SERIES",
+                        badgeText = badge,
+                        emptyHint = "给电视剧点亮 3D 星标即可生成剧集专属极光",
+                        slices = tvSlices,
+                        hasMoods = stats.hasTvWorkMoods,
+                        driftPhase = driftPhase
+                    )
+                }
+
+                SpectrumMediumTab.MOVIES -> {
+                    val movieSlices = stats.movieSpectrumSlices.ifEmpty { stats.spectrumSlices }
+                    val badge = if (stats.hasMovieMoods) {
+                        "${stats.movieStarCount} 部影星标 · 已看${stats.totalMoviesCompleted}部"
+                    } else {
+                        "共${stats.totalMoviesCount}部电影 · 已看${stats.totalMoviesCompleted}部"
+                    }
+                    WorksAuraHeroCard(
+                        headerTitle = "电影观影光谱 · MOVIES",
+                        badgeText = badge,
+                        emptyHint = "在电影详情页点亮 3D 星标即可生成电影专属极光",
+                        slices = movieSlices,
+                        hasMoods = stats.hasMovieMoods,
+                        driftPhase = driftPhase
+                    )
+                }
+
+                SpectrumMediumTab.ALL -> {
+                    val allSlices = stats.workSpectrumSlices.ifEmpty { stats.spectrumSlices }
+                    val badge = if (stats.hasWorkMoods) {
+                        "剧${stats.tvWorkStarCount} + 影${stats.movieStarCount} · 共${stats.workStarCount}部星标"
+                    } else {
+                        "剧集${stats.totalShowsCount}部 + 电影${stats.totalMoviesCount}部"
+                    }
+                    WorksAuraHeroCard(
+                        headerTitle = "全部作品光谱 · ALL WORKS",
+                        badgeText = badge,
+                        emptyHint = "给电影或剧集点亮 3D 星标即可生成专属极光",
+                        slices = allSlices,
+                        hasMoods = stats.hasWorkMoods,
+                        driftPhase = driftPhase
+                    )
+                }
+            }
+        }
+
+        // 2. Meso & Micro Tiers: Dual Bento Cards tailored to 电视剧 / 电影 / 全部
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                SeasonImpressionBentoCard(
-                    seasonSlices = stats.seasonSpectrumSlices,
-                    seasonStarCount = stats.seasonStarCount,
-                    pulsePhase = pulsePhase,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(242.dp)
-                )
+                when (selectedTab) {
+                    SpectrumMediumTab.TV_SERIES -> {
+                        SeasonImpressionBentoCard(
+                            cardTitle = "单季印象 · ${stats.seasonStarCount}季",
+                            emptyHint = "详情页点「第X季」可评星",
+                            seasonSlices = stats.seasonSpectrumSlices,
+                            seasonStarCount = stats.seasonStarCount,
+                            pulsePhase = pulsePhase,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(242.dp)
+                        )
 
-                EpisodeHighlightBentoCard(
-                    episodeSlices = stats.episodeSpectrumSlices,
-                    episodeStarCount = stats.episodeStarCount,
-                    highlights = stats.episodeHighlights,
-                    pulsePhase = pulsePhase,
-                    onOpenMedia = onOpenMedia,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(242.dp)
-                )
+                        EpisodeHighlightBentoCard(
+                            cardTitle = "单集高光 · ${stats.episodeStarCount}集",
+                            emptyChipText = "双击单集圆圈 ✦ 点亮",
+                            emptyBottomText = "记录单集高能与踩雷瞬间",
+                            episodeSlices = stats.episodeSpectrumSlices,
+                            episodeStarCount = stats.episodeStarCount,
+                            highlights = stats.episodeHighlights,
+                            pulsePhase = pulsePhase,
+                            onOpenMedia = onOpenMedia,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(242.dp)
+                        )
+                    }
+
+                    SpectrumMediumTab.MOVIES -> {
+                        SeasonImpressionBentoCard(
+                            cardTitle = "电影星体 · ${stats.movieStarCount}部",
+                            emptyHint = "详情页给电影点亮星标",
+                            seasonSlices = stats.movieMoodOnlySlices,
+                            seasonStarCount = stats.movieStarCount,
+                            pulsePhase = pulsePhase,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(242.dp)
+                        )
+
+                        EpisodeHighlightBentoCard(
+                            cardTitle = "银幕高光 · ${stats.movieStarCount}部",
+                            emptyChipText = "详情页给电影评星 ✦",
+                            emptyBottomText = "点亮星标的佳片会在此浮现",
+                            episodeSlices = stats.movieMoodOnlySlices,
+                            episodeStarCount = stats.movieStarCount,
+                            highlights = stats.movieHighlights,
+                            pulsePhase = pulsePhase,
+                            onOpenMedia = onOpenMedia,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(242.dp)
+                        )
+                    }
+
+                    SpectrumMediumTab.ALL -> {
+                        SeasonImpressionBentoCard(
+                            cardTitle = "剧集星体 · ${stats.tvWorkStarCount}部",
+                            emptyHint = "点此切到电视剧详情",
+                            seasonSlices = stats.tvWorkMoodOnlySlices,
+                            seasonStarCount = stats.tvWorkStarCount,
+                            pulsePhase = pulsePhase,
+                            onClick = { selectedTab = SpectrumMediumTab.TV_SERIES },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(242.dp)
+                        )
+
+                        SeasonImpressionBentoCard(
+                            cardTitle = "电影星体 · ${stats.movieStarCount}部",
+                            emptyHint = "点此切到电影星云",
+                            seasonSlices = stats.movieMoodOnlySlices,
+                            seasonStarCount = stats.movieStarCount,
+                            pulsePhase = pulsePhase,
+                            onClick = { selectedTab = SpectrumMediumTab.MOVIES },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(242.dp)
+                        )
+                    }
+                }
             }
         }
 
         // 3. Weekly Capsule Pillars + Library Completion Progress Ring
         item {
             WeeklyAbundanceCard(stats = stats)
+        }
+    }
+}
+
+@Composable
+private fun SpectrumMediumSwitcher(
+    selectedTab: SpectrumMediumTab,
+    tvCount: Int,
+    movieCount: Int,
+    onSelectTab: (SpectrumMediumTab) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tabs = listOf(
+        SpectrumMediumTab.TV_SERIES to if (tvCount > 0) "电视剧 · $tvCount" else "电视剧",
+        SpectrumMediumTab.MOVIES to if (movieCount > 0) "电影 · $movieCount" else "电影",
+        SpectrumMediumTab.ALL to "全部总览"
+    )
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(CircleShape)
+            .background(Color(0xFF13131A))
+            .border(1.dp, Color.White.copy(alpha = 0.08f), CircleShape)
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        tabs.forEach { (tab, title) ->
+            val isSelected = selectedTab == tab
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(CircleShape)
+                    .background(if (isSelected) Color.White else Color.Transparent)
+                    .clickable { onSelectTab(tab) }
+                    .padding(vertical = 8.dp, horizontal = 6.dp)
+            ) {
+                Text(
+                    text = title,
+                    fontSize = 12.sp,
+                    fontWeight = if (isSelected) FontWeight.Black else FontWeight.SemiBold,
+                    color = if (isSelected) InkDark else TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -178,10 +369,11 @@ private fun liftToSilkTone(colorHex: Long): Color {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WorksAuraHeroCard(
+    headerTitle: String,
+    badgeText: String,
+    emptyHint: String,
     slices: List<SpectrumSlice>,
-    workStarCount: Int,
-    hasWorkMoods: Boolean,
-    thisMonthEpisodes: Int,
+    hasMoods: Boolean,
     driftPhase: Float,
     modifier: Modifier = Modifier
 ) {
@@ -325,7 +517,7 @@ private fun WorksAuraHeroCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = "整部作品光谱 · WORKS",
+                    text = headerTitle,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Black,
                     letterSpacing = 0.3.sp,
@@ -340,8 +532,7 @@ private fun WorksAuraHeroCard(
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = if (hasWorkMoods) "${workStarCount} 部作品 · 本月${thisMonthEpisodes}集"
-                        else "按状态 · 本月${thisMonthEpisodes}集",
+                        text = badgeText,
                         fontFamily = MonoFont,
                         fontWeight = FontWeight.Bold,
                         fontSize = 10.sp,
@@ -402,9 +593,9 @@ private fun WorksAuraHeroCard(
                             }
                         }
                     }
-                } else if (!hasWorkMoods) {
+                } else if (!hasMoods) {
                     Text(
-                        text = "给电影或整部剧集点亮 3D 星标即可生成专属极光",
+                        text = emptyHint,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = InkDark.copy(alpha = 0.68f)
@@ -780,9 +971,12 @@ private fun Proportional3DSeasonStar(
 
 @Composable
 private fun SeasonImpressionBentoCard(
+    cardTitle: String,
+    emptyHint: String,
     seasonSlices: List<SpectrumSlice>,
     seasonStarCount: Int,
     pulsePhase: Float,
+    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -791,10 +985,11 @@ private fun SeasonImpressionBentoCard(
             .clip(RoundedCornerShape(24.dp))
             .background(StarAssetBg)
             .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(24.dp))
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
             .padding(14.dp)
     ) {
         Text(
-            text = "单季印象 · ${seasonStarCount}季",
+            text = cardTitle,
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
             color = TextPrimary,
@@ -880,7 +1075,7 @@ private fun SeasonImpressionBentoCard(
                     }
                 }
                 Text(
-                    text = "详情页点「第X季」可评星",
+                    text = emptyHint,
                     fontSize = 10.sp,
                     color = TextMuted,
                     maxLines = 1,
@@ -893,6 +1088,9 @@ private fun SeasonImpressionBentoCard(
 
 @Composable
 private fun EpisodeHighlightBentoCard(
+    cardTitle: String,
+    emptyChipText: String,
+    emptyBottomText: String,
     episodeSlices: List<SpectrumSlice>,
     episodeStarCount: Int,
     highlights: List<EpisodeMoodHighlight>,
@@ -919,7 +1117,7 @@ private fun EpisodeHighlightBentoCard(
             .padding(14.dp)
     ) {
         Text(
-            text = "单集高光 · ${episodeStarCount}集",
+            text = cardTitle,
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
             color = TextPrimary,
@@ -1005,7 +1203,7 @@ private fun EpisodeHighlightBentoCard(
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
                     Text(
-                        text = "双击单集圆圈 ✦ 点亮",
+                        text = emptyChipText,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = TextSecondary
@@ -1026,7 +1224,7 @@ private fun EpisodeHighlightBentoCard(
             )
         } else {
             Text(
-                text = "记录单集高能与踩雷瞬间",
+                text = emptyBottomText,
                 fontSize = 10.sp,
                 color = TextMuted,
                 maxLines = 1,

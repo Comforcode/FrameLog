@@ -276,6 +276,34 @@ fun AddEditMediaScreen(
         }
 
         // 3. p6 Pastel Quick-Preset Blocks (Board 2 Right Phone: 6季×24集 | 1季×12集 | 电影·单片)
+        if (isEditing) {
+            item {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("作品类型：", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+                    listOf(MediaType.TV_SHOW to "电视剧 / 番剧", MediaType.MOVIE to "电影 · 单片").forEach { (t, label) ->
+                        val sel = mediaType == t
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (sel) Color.White else CardDark)
+                                .border(1.dp, if (sel) Color.White else BorderSubtle, CircleShape)
+                                .clickable { mediaType = t }
+                                .padding(horizontal = 14.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (sel) InkDark else TextSecondary
+                            )
+                        }
+                    }
+                }
+            }
+        }
         if (!isEditing) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -564,6 +592,7 @@ fun AddEditMediaScreen(
                             existing.item.copy(
                                 title = title.trim(),
                                 originalTitle = originalTitle.trim(),
+                                mediaType = mediaType,
                                 watchStatus = watchStatus,
                                 posterPath = posterPath,
                                 releaseYear = yearText.toIntOrNull(),

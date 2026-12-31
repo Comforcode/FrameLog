@@ -154,10 +154,21 @@ data class WatchStats(
     val isUsingMoodSpectrum: Boolean,
     val totalMoodStarCount: Int,
     val completionPercent: Int,
-    // v1.5.0 Concept B: Separated magnitude tiers (Whole Works / Seasons / Episodes)
+    // v1.5.0+ Concept B: Separated magnitude & medium tiers (TV Series vs Movies vs All)
     val workSpectrumSlices: List<SpectrumSlice> = emptyList(),
     val workStarCount: Int = 0,
     val hasWorkMoods: Boolean = false,
+    val tvWorkSpectrumSlices: List<SpectrumSlice> = emptyList(),
+    val tvWorkMoodOnlySlices: List<SpectrumSlice> = emptyList(),
+    val tvWorkStarCount: Int = 0,
+    val hasTvWorkMoods: Boolean = false,
+    val totalMoviesCount: Int = 0,
+    val thisMonthMovies: Int = 0,
+    val movieSpectrumSlices: List<SpectrumSlice> = emptyList(),
+    val movieMoodOnlySlices: List<SpectrumSlice> = emptyList(),
+    val movieStarCount: Int = 0,
+    val hasMovieMoods: Boolean = false,
+    val movieHighlights: List<EpisodeMoodHighlight> = emptyList(),
     val seasonSpectrumSlices: List<SpectrumSlice> = emptyList(),
     val seasonStarCount: Int = 0,
     val dominantSeasonMood: String = "",
@@ -423,16 +434,23 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
             val todayCount = watchedEps.count { it.watchedDate == todayStr } +
                 items.count { it.mediaType == MediaType.MOVIE && it.completedDate == todayStr }
 
-            val bestDay = watchedEps
-                .mapNotNull { it.watchedDate }
+            val completedDatedMovies = items.filter {
+                it.mediaType == MediaType.MOVIE &&
+                    it.watchStatus == WatchStatus.COMPLETED &&
+                    !it.completedDate.isNullOrBlank()
+            }
+
+            val allActivityDates = watchedEps.mapNotNull { it.watchedDate } +
+                completedDatedMovies.mapNotNull { it.completedDate }
+            val bestDay = allActivityDates
                 .groupingBy { it }
                 .eachCount()
                 .values
                 .maxOrNull() ?: 0
 
             val weekBuckets = IntArray(7)
-            watchedEps.forEach { ep ->
-                val d = ep.watchedDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            allActivityDates.forEach { dateStr ->
+                val d = runCatching { LocalDate.parse(dateStr) }.getOrNull()
                 if (d != null) {
                     val idx = d.dayOfWeek.value - 1
                     if (idx in 0..6) weekBuckets[idx]++
@@ -440,6 +458,20 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
             }
 
             val mediaMap = items.associateBy { it.id }
+            val tvItems = items.filter { it.mediaType == MediaType.TV_SHOW }
+            val movieItems = items.filter { it.mediaType == MediaType.MOVIE }
+            val tvMediaIds = tvItems.map { it.id }.toSet()
+
+            fun resolveItemMoodTag(item: MediaItemEntity): String {
+                if (item.moodTag.isNotBlank()) return item.moodTag
+                if (item.tags.isNotBlank()) {
+                    val tokens = item.tags.split(',', '，', ' ', '、', '/', '|')
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() }
+                    tokens.firstOrNull { NanoStarStyle.fromMood(it) != null }?.let { return it }
+                }
+                return ""
+            }
 
             fun buildMoodSlices(tags: List<String>, limit: Int = 6): List<SpectrumSlice> {
                 val entries = tags
@@ -463,43 +495,95 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
                 }
             }
 
-            // Tier 1: Whole-Work mood tags (1 movie or full series = 1 vote)
-            val workMoodTags = items.mapNotNull { it.moodTag.takeIf(String::isNotBlank) }
-            val hasWorkMoods = workMoodTags.isNotEmpty()
-            val workSlices: List<SpectrumSlice> = if (hasWorkMoods) {
-                buildMoodSlices(workMoodTags)
-            } else if (items.isNotEmpty()) {
+            fun buildFallbackStatusSlices(subset: List<MediaItemEntity>, defaultSlices: List<SpectrumSlice>): List<SpectrumSlice> {
+                if (subset.isEmpty()) return defaultSlices
                 val statusPairs = listOf(
-                    Triple("在看", items.count { it.watchStatus == WatchStatus.WATCHING }, 0xFFFF9A3C),
-                    Triple("已看", items.count { it.watchStatus == WatchStatus.COMPLETED }, 0xFF62D8FF),
-                    Triple("想看", items.count { it.watchStatus == WatchStatus.PLAN_TO_WATCH }, 0xFFC77DFF),
-                    Triple("搁置", items.count { it.watchStatus == WatchStatus.DROPPED }, 0xFF969CB2)
+                    Triple("在看", subset.count { it.watchStatus == WatchStatus.WATCHING }, 0xFFFF9A3C),
+                    Triple("已看", subset.count { it.watchStatus == WatchStatus.COMPLETED }, 0xFF62D8FF),
+                    Triple("想看", subset.count { it.watchStatus == WatchStatus.PLAN_TO_WATCH }, 0xFFC77DFF),
+                    Triple("搁置", subset.count { it.watchStatus == WatchStatus.DROPPED }, 0xFF969CB2)
                 ).filter { it.second > 0 }
+                if (statusPairs.isEmpty()) return defaultSlices
                 val sum = statusPairs.sumOf { it.second }.coerceAtLeast(1)
                 val rawPcts = statusPairs.map { (it.second * 100f / sum).toInt() }.toMutableList()
                 val diff = 100 - rawPcts.sum()
                 if (rawPcts.isNotEmpty()) rawPcts[0] = (rawPcts[0] + diff).coerceAtLeast(1)
-                statusPairs.mapIndexed { idx, triple ->
+                return statusPairs.mapIndexed { idx, triple ->
                     SpectrumSlice(triple.first, rawPcts[idx], triple.third)
                 }
+            }
+
+            val defaultShowcaseSlices = listOf(
+                SpectrumSlice("神作", 58, 0xFF62D8FF),
+                SpectrumSlice("上头", 26, 0xFFFF9A3C),
+                SpectrumSlice("治愈", 16, 0xFFC77DFF)
+            )
+            val defaultMovieShowcaseSlices = listOf(
+                SpectrumSlice("神作", 56, 0xFF62D8FF),
+                SpectrumSlice("催泪", 26, 0xFF5B8CFF),
+                SpectrumSlice("烧脑", 18, 0xFF5AFF6C)
+            )
+
+            // Combined Whole-Work mood tags (1 movie or full series = 1 vote)
+            val workMoodTags = items.mapNotNull { resolveItemMoodTag(it).takeIf(String::isNotBlank) }
+            val hasWorkMoods = workMoodTags.isNotEmpty()
+            val workSlices = if (hasWorkMoods) {
+                buildMoodSlices(workMoodTags)
             } else {
-                listOf(
-                    SpectrumSlice("神作", 58, 0xFF62D8FF),
-                    SpectrumSlice("上头", 26, 0xFFFF9A3C),
-                    SpectrumSlice("治愈", 16, 0xFFC77DFF)
+                buildFallbackStatusSlices(items, defaultShowcaseSlices)
+            }
+
+            // Dedicated TV Series whole-work mood tags
+            val tvWorkMoodTags = tvItems.mapNotNull { resolveItemMoodTag(it).takeIf(String::isNotBlank) }
+            val hasTvWorkMoods = tvWorkMoodTags.isNotEmpty()
+            val tvWorkMoodOnlySlices = buildMoodSlices(tvWorkMoodTags)
+            val tvWorkSlices = if (hasTvWorkMoods) {
+                tvWorkMoodOnlySlices
+            } else {
+                buildFallbackStatusSlices(tvItems, defaultShowcaseSlices)
+            }
+
+            // Dedicated Movies mood tags + highlights
+            val starredMovies = movieItems
+                .mapNotNull { m ->
+                    val mood = resolveItemMoodTag(m)
+                    if (mood.isNotBlank()) m to mood else null
+                }
+                .sortedByDescending { it.first.updatedAt }
+            val movieMoodTags = starredMovies.map { it.second }
+            val hasMovieMoods = movieMoodTags.isNotEmpty()
+            val movieMoodOnlySlices = buildMoodSlices(movieMoodTags)
+            val movieSlices = if (hasMovieMoods) {
+                movieMoodOnlySlices
+            } else {
+                buildFallbackStatusSlices(movieItems, defaultMovieShowcaseSlices)
+            }
+            val movieHighlights = starredMovies.take(6).map { (movie, mood) ->
+                val starColor = NanoStarStyle.fromMood(mood)?.colorHex ?: 0xFF62D8FF
+                val codeText = when {
+                    movie.rating > 0f -> "★%.1f".format(movie.rating)
+                    movie.releaseYear != null -> movie.releaseYear.toString()
+                    else -> "MOVIE"
+                }
+                EpisodeMoodHighlight(
+                    mediaId = movie.id,
+                    mediaTitle = movie.title,
+                    code = codeText,
+                    moodLabel = mood,
+                    colorHex = starColor
                 )
             }
 
-            // Tier 2: Season-level mood tags (1 season = 1 vote)
+            // Tier 2: Season-level mood tags (1 season = 1 vote, TV shows only)
             val validSeasonMoodTags = seasons
-                .filter { it.moodTag.isNotBlank() && it.mediaId in mediaMap }
+                .filter { it.moodTag.isNotBlank() && it.mediaId in tvMediaIds }
                 .map { it.moodTag }
             val seasonSlices = buildMoodSlices(validSeasonMoodTags, limit = 4)
             val dominantSeasonMood = seasonSlices.firstOrNull()?.label ?: ""
 
-            // Tier 3: Episode-level mood tags (1 episode = 1 vote + highlighted episodes)
+            // Tier 3: Episode-level mood tags (1 episode = 1 vote, TV shows only)
             val starredEpisodes = episodes
-                .filter { it.moodTag.isNotBlank() && it.mediaId in mediaMap }
+                .filter { it.moodTag.isNotBlank() && it.mediaId in tvMediaIds }
                 .sortedWith(
                     compareByDescending<EpisodeProgressEntity> { it.watchedAt ?: 0L }
                         .thenByDescending { it.id }
@@ -519,16 +603,20 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
             }
 
             val totalStarCount = workMoodTags.size + validSeasonMoodTags.size + episodeMoodTags.size
+            val thisMonthMoviesCount = movieItems.count {
+                it.watchStatus == WatchStatus.COMPLETED && it.completedDate?.startsWith(currentMonthPrefix) == true
+            }
 
-            val totalPlannedEps = seasons.sumOf { it.episodeCount } + items.count { it.mediaType == MediaType.MOVIE }
-            val totalDoneUnits = watchedEps.size + items.count { it.mediaType == MediaType.MOVIE && it.watchStatus == WatchStatus.COMPLETED }
+            val totalPlannedEps = seasons.filter { it.mediaId in tvMediaIds }.sumOf { it.episodeCount } + movieItems.size
+            val totalDoneUnits = watchedEps.count { it.mediaId in tvMediaIds } +
+                movieItems.count { it.watchStatus == WatchStatus.COMPLETED }
             val completionPct = if (totalPlannedEps > 0) {
                 ((totalDoneUnits * 100f) / totalPlannedEps).toInt().coerceIn(0, 100)
             } else 0
 
             WatchStats(
-                totalMoviesCompleted = items.count { it.mediaType == MediaType.MOVIE && it.watchStatus == WatchStatus.COMPLETED },
-                totalShowsCount = items.count { it.mediaType == MediaType.TV_SHOW },
+                totalMoviesCompleted = movieItems.count { it.watchStatus == WatchStatus.COMPLETED },
+                totalShowsCount = tvItems.size,
                 totalEpisodesWatched = watchedEps.size,
                 todayEpisodesWatched = todayCount,
                 planToWatchCount = items.count { it.watchStatus == WatchStatus.PLAN_TO_WATCH },
@@ -546,6 +634,17 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
                 workSpectrumSlices = workSlices,
                 workStarCount = workMoodTags.size,
                 hasWorkMoods = hasWorkMoods,
+                tvWorkSpectrumSlices = tvWorkSlices,
+                tvWorkMoodOnlySlices = tvWorkMoodOnlySlices,
+                tvWorkStarCount = tvWorkMoodTags.size,
+                hasTvWorkMoods = hasTvWorkMoods,
+                totalMoviesCount = movieItems.size,
+                thisMonthMovies = thisMonthMoviesCount,
+                movieSpectrumSlices = movieSlices,
+                movieMoodOnlySlices = movieMoodOnlySlices,
+                movieStarCount = movieMoodTags.size,
+                hasMovieMoods = hasMovieMoods,
+                movieHighlights = movieHighlights,
                 seasonSpectrumSlices = seasonSlices,
                 seasonStarCount = validSeasonMoodTags.size,
                 dominantSeasonMood = dominantSeasonMood,
@@ -606,7 +705,7 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
     suspend fun updateMediaItem(
         item: MediaItemEntity,
         preserveExactCompletedDate: Boolean = false
-    ) {
+    ) = db.withTransaction {
         val prev = mediaDao.getById(item.id)
         val today = LocalDate.now().toString()
         val resolvedCompletedDate = when {
@@ -621,6 +720,16 @@ class FrameLogRepository(private val db: FrameLogDatabase) {
             completedDate = resolvedCompletedDate
         )
         mediaDao.update(updated)
+        if (updated.mediaType == MediaType.TV_SHOW && seasonDao.getForMedia(updated.id).isEmpty()) {
+            seasonDao.insert(
+                SeasonEntity(
+                    mediaId = updated.id,
+                    seasonNumber = 1,
+                    title = "第 1 季",
+                    episodeCount = 12
+                )
+            )
+        }
     }
 
     suspend fun deleteMediaById(mediaId: Long) {

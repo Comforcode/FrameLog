@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -77,6 +78,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -161,14 +163,46 @@ fun DetailScreen(
 
     val item = detail.item
     val seasons = detail.seasons
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val detailListState = rememberLazyListState()
+    val seasonRowState = rememberLazyListState()
+
+    val isUnfinishedTv = item.mediaType == MediaType.TV_SHOW && item.watchStatus != WatchStatus.COMPLETED
+    val latestWatchedPair = detail.latestWatchedPair
+    val initialResumePair = remember(item.id) {
+        if (isUnfinishedTv) detail.latestWatchedPair else null
+    }
+
     var selectedSeasonNumber by remember(item.id) {
-        mutableIntStateOf(seasons.firstOrNull()?.seasonNumber ?: 1)
+        val resumeSeason = initialResumePair?.first?.takeIf { sNum ->
+            seasons.any { it.seasonNumber == sNum }
+        }
+        mutableIntStateOf(resumeSeason ?: seasons.firstOrNull()?.seasonNumber ?: 1)
     }
     LaunchedEffect(seasons) {
         if (seasons.isNotEmpty() && seasons.none { it.seasonNumber == selectedSeasonNumber }) {
             selectedSeasonNumber = seasons.first().seasonNumber
         }
     }
+
+    // Automatically jump to the latest watched season & scroll right to the latest watched episode row on open!
+    LaunchedEffect(item.id) {
+        val resume = initialResumePair ?: return@LaunchedEffect
+        val sIdx = seasons.indexOfFirst { it.seasonNumber == resume.first }
+        if (sIdx > 0) {
+            seasonRowState.scrollToItem((sIdx - 1).coerceAtLeast(0))
+        }
+        val rowIdx = (resume.second - 1) / 6
+        if (rowIdx >= 1) {
+            val offsetPx = with(density) {
+                if (rowIdx == 1) 104.dp.roundToPx()
+                else (142.dp + ((rowIdx - 1) * 58).dp).roundToPx()
+            }
+            detailListState.scrollToItem(index = 1, scrollOffset = offsetPx)
+        }
+    }
+
     val currentSeason = seasons.firstOrNull { it.seasonNumber == selectedSeasonNumber }
 
     var directDragMode by remember { mutableStateOf(false) }
@@ -233,6 +267,7 @@ fun DetailScreen(
     }
 
     LazyColumn(
+        state = detailListState,
         contentPadding = PaddingValues(bottom = 52.dp),
         modifier = modifier
             .fillMaxSize()
@@ -464,6 +499,7 @@ fun DetailScreen(
                 ) {
                     // Season selector track
                     LazyRow(
+                        state = seasonRowState,
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(CircleShape)
@@ -526,7 +562,93 @@ fun DetailScreen(
                         }
                     }
 
-                    Spacer(Modifier.height(12.dp))
+                    if (latestWatchedPair != null) {
+                        val latestS = latestWatchedPair.first
+                        val latestE = latestWatchedPair.second
+                        val latestSeasonObj = seasons.firstOrNull { it.seasonNumber == latestS }
+                        val isLatestSeasonFull = latestSeasonObj != null &&
+                            (1..latestSeasonObj.episodeCount).all { ep -> (latestS to ep) in detail.watchedMap }
+                        val nextUnfinishedSeason = if (isLatestSeasonFull) {
+                            seasons.firstOrNull { s ->
+                                s.seasonNumber > latestS &&
+                                    (1..s.episodeCount).any { ep -> (s.seasonNumber to ep) !in detail.watchedMap }
+                            }
+                        } else null
+
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.08f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                                    .clickable {
+                                        selectedSeasonNumber = latestS
+                                        scope.launch {
+                                            val sIdx = seasons.indexOfFirst { it.seasonNumber == latestS }
+                                            if (sIdx >= 0) seasonRowState.animateScrollToItem((sIdx - 1).coerceAtLeast(0))
+                                            val rowIdx = (latestE - 1) / 6
+                                            val offsetPx = with(density) {
+                                                if (rowIdx <= 0) 0
+                                                else if (rowIdx == 1) 104.dp.roundToPx()
+                                                else (142.dp + ((rowIdx - 1) * 58).dp).roundToPx()
+                                            }
+                                            detailListState.animateScrollToItem(
+                                                index = if (rowIdx <= 0) 0 else 1,
+                                                scrollOffset = offsetPx
+                                            )
+                                        }
+                                    }
+                                    .padding(horizontal = 11.dp, vertical = 5.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(AuraLime)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "上次看到 S%02dE%02d（白圈标记）".format(latestS, latestE),
+                                    fontFamily = MonoFont,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TextPrimary
+                                )
+                            }
+
+                            if (nextUnfinishedSeason != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(BentoMint)
+                                        .clickable {
+                                            selectedSeasonNumber = nextUnfinishedSeason.seasonNumber
+                                            scope.launch {
+                                                val sIdx = seasons.indexOfFirst { it.seasonNumber == nextUnfinishedSeason.seasonNumber }
+                                                if (sIdx >= 0) seasonRowState.animateScrollToItem((sIdx - 1).coerceAtLeast(0))
+                                            }
+                                        }
+                                        .padding(horizontal = 11.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = "继续 S%02d →".format(nextUnfinishedSeason.seasonNumber),
+                                        fontFamily = MonoFont,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = InkDark
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
 
                     // NEW: 3-way Watch Date Mode Selector (今日打卡 / 以前看过·不记日期 / 补卡选日期)
                     Row(
@@ -637,6 +759,9 @@ fun DetailScreen(
                             watchedEpisodes = watchedInCurrentSeason,
                             undatedWatchedEpisodes = undatedInCurrentSeason,
                             highlightedDateEpisodes = highlightedTargetEpisodes,
+                            latestWatchedEpisode = if (currentSeason.seasonNumber == latestWatchedPair?.first) {
+                                latestWatchedPair.second
+                            } else null,
                             episodeMoods = moodsInCurrentSeason,
                             dateAssignMode = dateLogMode != EpisodeDateLogMode.TODAY,
                             directDragMode = directDragMode,

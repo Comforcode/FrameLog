@@ -81,6 +81,7 @@ fun EpisodeDragGrid(
     watchedEpisodes: Set<Int>,
     undatedWatchedEpisodes: Set<Int> = emptySet(),
     highlightedDateEpisodes: Set<Int> = emptySet(),
+    latestWatchedEpisode: Int? = null,
     episodeMoods: Map<Int, String> = emptyMap(),
     dateAssignMode: Boolean = false,
     directDragMode: Boolean,
@@ -255,6 +256,7 @@ fun EpisodeDragGrid(
                         isWatched = effectiveWatched,
                         isUndated = isUndated,
                         isOnTargetDate = isOnTargetDate,
+                        isLatestWatched = epNum == latestWatchedEpisode,
                         isActivelyDragged = inDragSelection,
                         moodStar = moodStar,
                         modifier = Modifier
@@ -280,6 +282,7 @@ private fun EpisodeCircleCell(
     isWatched: Boolean,
     isUndated: Boolean,
     isOnTargetDate: Boolean,
+    isLatestWatched: Boolean,
     isActivelyDragged: Boolean,
     moodStar: NanoStarStyle?,
     modifier: Modifier = Modifier
@@ -328,6 +331,7 @@ private fun EpisodeCircleCell(
                     when {
                         isActivelyDragged -> Modifier.border(2.dp, Color.White, CircleShape)
                         isOnTargetDate -> Modifier.border(2.dp, Color.White, CircleShape)
+                        isLatestWatched -> Modifier.border(2.dp, Color.White, CircleShape)
                         isWatched && isUndated -> Modifier.border(1.5.dp, UndatedWatchedBorder, CircleShape)
                         else -> Modifier
                     }
