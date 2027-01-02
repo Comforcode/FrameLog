@@ -177,12 +177,35 @@ data class WatchStats(
     val episodeHighlights: List<EpisodeMoodHighlight> = emptyList()
 )
 
+data class ReplaySourceData(
+    val items: List<MediaItemEntity> = emptyList(),
+    val seasons: List<SeasonEntity> = emptyList(),
+    val episodes: List<EpisodeProgressEntity> = emptyList(),
+    val notes: List<DiaryNoteEntity> = emptyList()
+)
+
 class FrameLogRepository(private val db: FrameLogDatabase) {
 
     private val mediaDao = db.mediaItemDao()
     private val seasonDao = db.seasonDao()
     private val episodeDao = db.episodeProgressDao()
     private val noteDao = db.diaryNoteDao()
+
+    fun observeReplaySourceData(): Flow<ReplaySourceData> {
+        return combine(
+            mediaDao.observeAll(),
+            seasonDao.observeAll(),
+            episodeDao.observeAll(),
+            noteDao.observeAll()
+        ) { items, seasons, episodes, notes ->
+            ReplaySourceData(
+                items = items,
+                seasons = seasons,
+                episodes = episodes,
+                notes = notes
+            )
+        }
+    }
 
     fun observeMediaSummaries(): Flow<List<MediaSummary>> {
         return combine(

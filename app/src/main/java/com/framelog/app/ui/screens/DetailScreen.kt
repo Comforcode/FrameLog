@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Swipe
 import androidx.compose.material.icons.rounded.Today
@@ -101,6 +102,7 @@ import com.framelog.app.ui.components.NanoStarMoodGrid
 import com.framelog.app.ui.components.NanoStarStyle
 import com.framelog.app.ui.components.P3RetroBevelButton
 import com.framelog.app.ui.components.RevolverDrumEpisodePicker
+import com.framelog.app.ui.share.SingleWorkShareDialog
 import com.framelog.app.ui.theme.AuraCoral
 import com.framelog.app.ui.theme.AuraCyan
 import com.framelog.app.ui.theme.AuraGold
@@ -220,6 +222,7 @@ fun DetailScreen(
     var editingNote by remember { mutableStateOf<DiaryNoteEntity?>(null) }
     var notePendingDelete by remember { mutableStateOf<DiaryNoteEntity?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showShareCardDialog by remember { mutableStateOf(false) }
     var showStatusMenu by remember { mutableStateOf(false) }
     var fullScreenImagePath by remember { mutableStateOf<String?>(null) }
 
@@ -333,6 +336,10 @@ fun DetailScreen(
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(20.dp))
                     }
                     Spacer(Modifier.weight(1f))
+                    FrostedCircleIconButton(onClick = { showShareCardDialog = true }) {
+                        Icon(Icons.Rounded.Share, contentDescription = "生成胶片评鉴卡", tint = AuraLime, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(Modifier.width(8.dp))
                     FrostedCircleIconButton(onClick = { onEditMedia(item.id) }) {
                         Icon(Icons.Rounded.Edit, contentDescription = "编辑", tint = Color.White, modifier = Modifier.size(18.dp))
                     }
@@ -1219,6 +1226,14 @@ fun DetailScreen(
             dismissButton = {
                 TextButton(onClick = { notePendingDelete = null }) { Text("保留", color = TextPrimary) }
             }
+        )
+    }
+
+    if (showShareCardDialog) {
+        SingleWorkShareDialog(
+            detail = detail,
+            storageHelper = storageHelper,
+            onDismiss = { showShareCardDialog = false }
         )
     }
 

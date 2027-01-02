@@ -25,6 +25,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.framelog.app.data.ReplaySourceData
 import com.framelog.app.data.SpectrumSlice
 import com.framelog.app.data.UserSettings
 import com.framelog.app.data.WatchStats
@@ -91,6 +92,7 @@ private fun FrameLogRoot(app: FrameLogApplication) {
         )
     )
     val allNotes by app.repository.observeAllNotesWithMedia().collectAsState(initial = emptyList())
+    val replaySource by app.repository.observeReplaySourceData().collectAsState(initial = ReplaySourceData())
 
     var calendarMonth by remember { mutableStateOf(YearMonth.now()) }
     val calendarData by remember(calendarMonth) {
@@ -169,6 +171,7 @@ private fun FrameLogRoot(app: FrameLogApplication) {
             composable(MainTab.SPECTRUM.route) {
                 SpectrumStatsScreen(
                     stats = stats,
+                    replaySource = replaySource,
                     onOpenMedia = { id -> navController.navigate("detail/$id") }
                 )
             }
